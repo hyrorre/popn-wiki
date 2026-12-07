@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { AUTH_UI_HINT_HEAD_SCRIPT } from '~/utils/authUiHint'
+
 const config = useRuntimeConfig()
 const { app } = useAppConfig()
 
@@ -8,6 +10,12 @@ useHead({
   },
   title: app.title,
   titleTemplate: '%s - ' + app.title,
+  script: [
+    {
+      key: 'auth-ui-hint',
+      innerHTML: AUTH_UI_HINT_HEAD_SCRIPT
+    }
+  ],
   meta: [
     { name: 'description', content: app.description },
     { property: 'og:site_name', content: app.title },

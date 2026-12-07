@@ -3,6 +3,7 @@ import type { NavigationMenuItem } from '@nuxt/ui'
 export const useNavigation = (showButtons: boolean = true) => {
   const { app } = useAppConfig()
   const { user, clear: clearSession } = useUserSession()
+  const { authHint, syncAuthUiHint } = useAuthUiHint()
   const { canEdit, revision, setSidebarOpen } = usePageActions()
   const route = useRoute()
   const router = useRouter()
@@ -10,6 +11,7 @@ export const useNavigation = (showButtons: boolean = true) => {
   const signOut = async () => {
     await $fetch('/api/auth/signout', { method: 'POST' })
     await clearSession()
+    syncAuthUiHint(null)
     setSidebarOpen(false)
     router.push('/')
   }
@@ -43,11 +45,12 @@ export const useNavigation = (showButtons: boolean = true) => {
         to: (isEditPage ? `/${path}` : `/edit/${path}`).replace('//', '/')
       })
     }
-    const userItems: NavigationMenuItem[] = user.value
+    const displayUser = user.value ?? authHint.value
+    const userItems: NavigationMenuItem[] = displayUser
       ? [
           {
             class: 'profile',
-            label: user.value.name ?? 'プロフィール',
+            label: displayUser.name ?? 'プロフィール',
             icon: 'i-lucide-user',
             children: [
               {
@@ -70,11 +73,13 @@ export const useNavigation = (showButtons: boolean = true) => {
         ]
       : [
           {
+            class: 'auth-guest-only',
             label: 'ログイン',
             icon: 'i-lucide-log-in',
             to: '/signin'
           },
           {
+            class: 'auth-guest-only',
             label: '新規登録',
             icon: 'i-lucide-user-plus',
             to: '/signup'

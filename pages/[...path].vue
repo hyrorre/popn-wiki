@@ -6,9 +6,11 @@ import { sanitizeUnknownMdcDocument, sanitizeUnknownMdcMetadata } from '~/utils/
 
 const route = useRoute()
 const { user } = useUserSession()
+const { authHint } = useAuthUiHint()
 const { isSidebarOpen, setRevision, setCanEdit } = usePageActions()
 const { app } = useAppConfig()
 const pendingPage = usePendingPage()
+const isSignedInForUi = computed(() => Boolean(user.value || authHint.value))
 
 const path = computed(() => {
   const rawPath = typeof route.params.path === 'string' ? route.params.path : route.params.path?.join('/')
@@ -52,7 +54,7 @@ const mdcAst = computed(() => sanitizeUnknownMdcDocument(storedDocument.value))
 const pageMetadata = computed(() => sanitizeUnknownMdcMetadata(storedDocument.value))
 
 watchEffect(() => {
-  setCanEdit(!!user.value)
+  setCanEdit(isSignedInForUi.value)
   if (page.value) {
     setRevision(page.value.revision)
   } else {
@@ -106,7 +108,7 @@ useSeoMeta({
       <template v-if="pageNotFound">
         <div class="py-12 text-center">
           <p class="text-muted mb-6 text-lg">このページはまだ存在しません。</p>
-          <u-button v-if="user" size="lg" icon="i-lucide-plus" :to="`/edit/${path}`">新規作成</u-button>
+          <u-button v-if="isSignedInForUi" size="lg" icon="i-lucide-plus" :to="`/edit/${path}`">新規作成</u-button>
         </div>
       </template>
 
@@ -114,7 +116,7 @@ useSeoMeta({
       <template v-else-if="isDeleted">
         <div class="text-center py-12">
           <p class="text-muted mb-6 text-lg">このページは削除されています。</p>
-          <u-button v-if="user" size="lg" icon="i-lucide-rotate-ccw" :to="`/edit/${path}`">
+          <u-button v-if="isSignedInForUi" size="lg" icon="i-lucide-rotate-ccw" :to="`/edit/${path}`">
             新規作成 または 復元
           </u-button>
         </div>

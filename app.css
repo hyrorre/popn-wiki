@@ -34,6 +34,11 @@ body,
   white-space: nowrap;
 }
 
+/* ログイン済みヒントがある場合、キャッシュ済み HTML の未ログイン専用 UI を初回ペイント前から隠す。 */
+html.auth-hint .auth-guest-only {
+  visibility: hidden;
+}
+
 .content {
   font-weight: var(--font-weight-normal);
 

@@ -22,6 +22,8 @@ type CommentListResponse = {
 }
 
 const { user } = useUserSession()
+const { authHint } = useAuthUiHint()
+const isSignedInForUi = computed(() => Boolean(user.value || authHint.value))
 
 const page = ref(1)
 const itemsPerPage = 20
@@ -400,7 +402,7 @@ watch(page, (newVal) => {
       </div>
     </div>
 
-    <div v-if="user" class="border border-default rounded-lg p-5 bg-white dark:bg-gray-900 shadow-sm">
+    <div v-if="isSignedInForUi" class="border border-default rounded-lg p-5 bg-white dark:bg-gray-900 shadow-sm">
       <h4 class="font-bold mb-3 flex items-center gap-2">
         <u-icon name="i-lucide-square-pen" class="w-5 h-5" />
         新しくコメントする
@@ -427,12 +429,14 @@ watch(page, (newVal) => {
       </div>
 
       <div class="flex justify-end mt-3">
-        <u-button icon="i-lucide-send" color="primary" :loading="isSubmitting" @click="submitComment"> 送信 </u-button>
+        <u-button icon="i-lucide-send" color="primary" :loading="isSubmitting" :disabled="!user" @click="submitComment">
+          送信
+        </u-button>
       </div>
     </div>
     <div
       v-else
-      class="text-sm text-muted bg-gray-50 dark:bg-gray-800/50 border border-default p-4 rounded-md text-center"
+      class="auth-guest-only text-sm text-muted bg-gray-50 dark:bg-gray-800/50 border border-default p-4 rounded-md text-center"
     >
       コメントを投稿するにはログインしてください。
     </div>
