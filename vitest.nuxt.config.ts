@@ -5,6 +5,8 @@ export default defineVitestConfig({
     name: 'nuxt',
     include: ['test/nuxt/**/*.test.ts'],
     environment: 'nuxt',
+    // Starting the Nuxt environment in each file's beforeAll can take longer than the default 10s.
+    hookTimeout: 120_000,
     environmentOptions: {
       nuxt: {
         domEnvironment: 'happy-dom',
