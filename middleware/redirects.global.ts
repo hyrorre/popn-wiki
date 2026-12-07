@@ -1,12 +1,12 @@
 import { parseURL } from 'ufo'
 import { legacyImageRedirectPath } from '~/utils/legacyImage'
-import { decodeRedirectPath, legacyPageRedirectPath } from '~/utils/legacyPageRedirect'
+import { legacyPageRedirectPath } from '~/utils/legacyPageRedirect'
 
 // 直接アクセスは server/middleware/redirects.ts が SSR 前に転送する。ここはクライアント内のリンク遷移用。
 export default defineNuxtRouteMiddleware((to) => {
   const path = to.path
 
-  const pagePath = legacyPageRedirectPath(decodeRedirectPath(path))
+  const pagePath = legacyPageRedirectPath(path)
   if (pagePath) {
     return navigateTo(pagePath, { redirectCode: 301 })
   }

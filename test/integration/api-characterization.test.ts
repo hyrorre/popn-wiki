@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { IncomingMessage, ServerResponse } from 'node:http'
 import { Socket } from 'node:net'
 import { createEvent, useSession } from 'h3'
@@ -46,6 +46,8 @@ const databasePath = join(testDataDir, 'db', 'sqlite.db')
 const emailCapturePath = join(testDataDir, 'resend.jsonl')
 const resendMockPath = fileURLToPath(new URL('../fixtures/resend-mock.ts', import.meta.url))
 const googleMockPath = fileURLToPath(new URL('../fixtures/google-mock.ts', import.meta.url))
+const apiFaultMockPath = fileURLToPath(new URL('../fixtures/api-fault-mock.ts', import.meta.url))
+const apiFaultPath = join(testDataDir, 'api-faults.json')
 const password = 'test-password'
 const legacyBcryptHash = '$2y$04$abcdefghijklmnopqrstuuobFaEJANklW4I6zZpcLRbXjrME4Qa2m'
 
@@ -138,6 +140,11 @@ async function seedUsers() {
   }
 }
 
+// 指定した API リクエストを、次に上書きするまで一時的な障害として失敗させる（test/fixtures/api-fault-mock.ts）。
+function injectApiFaults(faults: Array<{ pathname: string; query?: Record<string, string>; status: number }>) {
+  writeFileSync(apiFaultPath, JSON.stringify(faults))
+}
+
 function capturedEmails() {
   if (!existsSync(emailCapturePath)) return []
 
@@ -201,7 +208,9 @@ describe('API characterization', async () => {
       },
       nitro: {
         preset: 'node-server',
-        plugins: [resendMockPath, googleMockPath]
+        plugins: [resendMockPath, googleMockPath],
+        // Nitro は handlers のパスを正規化しないため、Windows でも import できるように / 区切りにする。
+        handlers: [{ route: '', middleware: true, handler: apiFaultMockPath.replaceAll('\\', '/') }]
       },
       hub: {
         dir: testDataDir,
@@ -225,6 +234,7 @@ describe('API characterization', async () => {
       NUXT_OAUTH_GOOGLE_CLIENT_ID: 'test-client',
       NUXT_OAUTH_GOOGLE_CLIENT_SECRET: 'test-secret',
       NUXT_TEST_EMAIL_CAPTURE_PATH: emailCapturePath,
+      NUXT_TEST_API_FAULT_PATH: apiFaultPath,
       NUXT_CLOUDFLARE_ZONE_ID: '',
       NUXT_CLOUDFLARE_CACHE_PURGE_TOKEN: ''
     }
@@ -2657,6 +2667,45 @@ describe('API characterization', async () => {
       expect(response.headers.get('cache-tag')?.split(',')).toContain(getHtmlPageCacheTag(missingPath))
     })
 
+    test('HTML rendered while the page, sidebar, or comment API is failing is not cached', async () => {
+      const faultPath = 'characterization/html-faults'
+      const { response: seeded } = await requestJson<PageResponse>('/api/page', {
+        method: 'PUT',
+        headers: withSession('editor'),
+        body: { path: faultPath, body: '---\ndiscussion: true\n---\n\n# HTML fault title', baseRevision: 0 }
+      })
+      expect(seeded.status).toBe(200)
+
+      for (const fault of [
+        { pathname: '/api/page', query: { path: faultPath }, status: 503 },
+        { pathname: '/api/page', query: { path: 'sidebar' }, status: 503 },
+        { pathname: '/api/comment', query: { path: faultPath }, status: 500 }
+      ]) {
+        injectApiFaults([fault])
+        try {
+          // 障害の注入が効いていることを確認してから、その間に描画された HTML を確かめる。
+          const api = await fetch(`${fault.pathname}?${new URLSearchParams(fault.query).toString()}`)
+          expect(api.status).toBe(fault.status)
+
+          const response = await fetch(`/${faultPath}`)
+          await response.text()
+
+          expect(response.headers.get('cache-control')).toBe('no-store')
+          expect(response.headers.get('cloudflare-cdn-cache-control')).toBe('no-store')
+          expect(response.headers.get('cdn-cache-control')).toBe('no-store')
+          expect(response.headers.get('cache-tag')).toBeNull()
+        } finally {
+          injectApiFaults([])
+        }
+      }
+
+      // 復旧後に描画した HTML は、通常どおりキャッシュできる。
+      const recovered = await fetch(`/${faultPath}`)
+      expect(await recovered.text()).toContain('HTML fault title')
+      expect(recovered.headers.get('cloudflare-cdn-cache-control')).toBe('public, max-age=86400')
+      expect(recovered.headers.get('cache-tag')?.split(',')).toContain(getHtmlPageCacheTag(faultPath))
+    })
+
     test('signed-in requests render the viewer and are never stored in the shared cache', async () => {
       const response = await fetch(`/${path}`, { headers: withSession('editor') })
       const html = await response.text()
@@ -2677,21 +2726,27 @@ describe('API characterization', async () => {
       }
     })
 
-    test('legacy page URLs redirect before SSR with a cacheable permanent redirect', async () => {
+    test('legacy page URLs redirect before SSR and only the shared cache stores the redirect', async () => {
+      const difficulty = `/${encodeURIComponent('難易度表')}`
+      const comments = `/${encodeURIComponent('その他')}/comment`
+
       for (const [from, to] of [
         ['/start', '/'],
-        [`/${encodeURIComponent('難易度表')}/lv48/${encodeURIComponent('曲名')}`, encodeURI('/難易度表/曲名')],
-        [
-          `/${encodeURIComponent('その他')}/comment/${encodeURIComponent('質問箱')}_/12`,
-          encodeURI('/その他/comment/質問箱/12')
-        ]
+        [`${difficulty}/lv48/${encodeURIComponent('曲名')}`, `${difficulty}/${encodeURIComponent('曲名')}`],
+        [`${comments}/${encodeURIComponent('質問箱')}_/12`, `${comments}/${encodeURIComponent('質問箱')}/12`],
+        // エスケープされた予約文字は、ページ名の一部のまま転送する（# や ? が URL の区切りに化けない）。
+        [`${difficulty}/lv48/A%23B`, `${difficulty}/A%23B`],
+        [`${difficulty}/lv48/A%3FB`, `${difficulty}/A%3FB`],
+        [`${difficulty}/lv48/100%25`, `${difficulty}/100%25`],
+        [`${comments}/A%23B_/12`, `${comments}/A%23B/12`]
       ] as const) {
         const response = await fetch(from, { redirect: 'manual' })
 
         expect(response.status).toBe(301)
         expect(response.headers.get('location')).toBe(to)
         expect(response.headers.get('cloudflare-cdn-cache-control')).toBe('public, max-age=86400')
-        expect(response.headers.get('cache-control')).toBe('public, max-age=86400')
+        // 誤った転送がブラウザに残らないよう、ブラウザには保存させない。
+        expect(response.headers.get('cache-control')).toBe('no-store')
       }
     })
   })

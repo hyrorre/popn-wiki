@@ -1,11 +1,12 @@
 import { describe, expect, test, vi } from 'vitest'
-import { getQuery } from 'h3'
+import { createError, getQuery } from 'h3'
 import { mountSuspended, registerEndpoint } from '@nuxt/test-utils/runtime'
+import ImageList from '../../components/mdc/ImageList.vue'
 import RecentComments from '../../components/mdc/RecentComments.vue'
 import RecentEdits from '../../components/mdc/RecentEdits.vue'
 
-// 最近の編集・コメントはキャッシュ済み HTML を古くしないよう SSR せず、ブラウザで取得する。
-describe('recent list widgets', () => {
+// 最近の編集・コメント・画像一覧は、キャッシュ済み HTML を古くしないよう SSR せず、ブラウザで取得する。
+describe('client-loaded widgets', () => {
   test('RecentEdits loads the list in the browser', async () => {
     let requestedQuery: Record<string, unknown> | undefined
     const unregister = registerEndpoint('/api/page/recent', {
@@ -60,6 +61,39 @@ describe('recent list widgets', () => {
     try {
       const wrapper = await mountSuspended(RecentComments, { props: { limit: 5 } })
       await vi.waitFor(() => expect(wrapper.text()).toContain('最近のコメントはありません。'))
+      wrapper.unmount()
+    } finally {
+      unregister()
+    }
+  })
+
+  test('ImageList loads the image list in the browser', async () => {
+    const unregister = registerEndpoint('/api/image', {
+      handler: () => ({
+        images: [{ name: 'score.png', url: '/api/image/score.png', created_at: '2026-12-01T00:00:00Z' }],
+        hasMore: false
+      })
+    })
+    try {
+      const wrapper = await mountSuspended(ImageList)
+      await vi.waitFor(() => expect(wrapper.text()).toContain('score.png'))
+      expect(wrapper.text()).not.toContain('読み込み中...')
+      wrapper.unmount()
+    } finally {
+      unregister()
+    }
+  })
+
+  test('ImageList reports a failed load instead of claiming there are no images', async () => {
+    const unregister = registerEndpoint('/api/image', {
+      handler: () => {
+        throw createError({ statusCode: 503, statusMessage: 'Unavailable' })
+      }
+    })
+    try {
+      const wrapper = await mountSuspended(ImageList)
+      await vi.waitFor(() => expect(wrapper.text()).toContain('画像一覧を読み込めませんでした。'))
+      expect(wrapper.text()).not.toContain('画像がありません。')
       wrapper.unmount()
     } finally {
       unregister()
