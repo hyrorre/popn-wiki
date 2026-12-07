@@ -69,6 +69,24 @@ describe('migrated database lookup indexes', () => {
     expect(() => database.exec(repair)).not.toThrow()
   })
 
+  test('the production migration-table repair records existing migration files idempotently', () => {
+    const repair = readFileSync(new URL('../scripts/d1/mark-migrations-applied.sql', import.meta.url), 'utf8')
+    const files = readdirSync(migrations).filter((file) => file.endsWith('.sql'))
+    const recorded = [...repair.matchAll(/\('(\d{4}_[^']+\.sql)'\)/g)].flatMap((m) => (m[1] ? [m[1]] : []))
+
+    // wrangler は migrations_dir 直下のファイル名（.sql を含む）で適用済みかを判定する。
+    expect(recorded.length).toBeGreaterThan(0)
+    for (const name of recorded) {
+      expect(files).toContain(name)
+    }
+    expect(recorded).toEqual([...recorded].sort())
+
+    database.exec(repair)
+    database.exec(repair)
+    const rows = database.query('SELECT name FROM _hub_migrations ORDER BY id').all() as Array<{ name: string }>
+    expect(rows.map((row) => row.name)).toEqual(recorded)
+  })
+
   test('root pagination excludes replies in its ordered index', () => {
     const details = plan(`SELECT id FROM comments
       WHERE path = 'target' AND reply_to IS NULL AND deleted_at IS NULL

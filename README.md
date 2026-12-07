@@ -60,13 +60,22 @@ Worker更新前に `bun run db:migrate:remote` で適用してください。
 既存データの変更や追加の環境変数はありません。
 
 本番D1は、マイグレーション管理テーブル `_hub_migrations` が空のまま運用されてきたため、
-現状では `bun run db:migrate:remote` が `0000` から再適用しようとして失敗します。
+`bun run db:migrate:remote` が `0000` から再適用しようとして失敗していました。
 その結果、`0012` のインデックスの一部が本番に作られていません（コメントツリーの取得が毎回全件走査になります）。
-Workerの更新前に、未作成のインデックスだけを作る次のSQLを適用してください（何度実行しても安全です）。
+次の順で一度だけ修復してください。どちらも何度実行しても安全です。
 
 ```bash
+# 1. 0012 の未作成のインデックスを作る
 bunx wrangler d1 execute popn-wiki-db --remote --file scripts/d1/repair-0012-indexes.sql
+# 2. 0000〜0012 を _hub_migrations に適用済みとして記録する
+bunx wrangler d1 execute popn-wiki-db --remote --file scripts/d1/mark-migrations-applied.sql
+# 3. 「No migrations to apply」になることを確認する
+bunx wrangler d1 migrations list DB --remote
 ```
+
+以降の本番マイグレーションは `bun run db:migrate:remote`（wrangler）で適用してください。
+`bun run db:migrate`（drizzle-kit）は本番では使わないでください。本番の `__drizzle_migrations` は
+日時の形式が drizzle-kit の想定と異なるため、何も適用せずに成功扱いで終了します。
 
 ### HTMLキャッシュ
 
