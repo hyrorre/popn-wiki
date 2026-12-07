@@ -1486,6 +1486,34 @@ describe('API characterization', async () => {
       expect(await storedAst(2)).toBe(newerAst)
     })
 
+    // Comments without a current AST are parsed while rendering. The built SSR bundle must still
+    // detect EUC-JP links from the old wiki, or MDC throws URIError and the whole page returns 500.
+    test('server-renders comments whose legacy links are not UTF-8', async () => {
+      const discussionPath = 'characterization/legacy-comment-link'
+      const legacyUrl = 'http://example.com/index.php?%B2%F2%CC%C0'
+      const saved = await requestJson<PageResponse>('/api/page', {
+        method: 'PUT',
+        headers: withSession('editor'),
+        body: { path: discussionPath, body: '---\ndiscussion: true\n---\n\n# Legacy comment link', baseRevision: 0 }
+      })
+      expect(saved.response.status).toBe(200)
+      const now = new Date().toISOString()
+      await database.execute({
+        sql: `
+          INSERT INTO comments (path, body, body_ast, reply_to, user_id, created_at, updated_at, deleted_at)
+          VALUES (?, ?, NULL, NULL, ?, ?, ?, NULL)
+        `,
+        args: [discussionPath, `[Old wiki link](${legacyUrl}) comment`, users.editor.id, now, now]
+      })
+
+      const response = await fetch(`/${discussionPath}`)
+      const html = await response.text()
+
+      expect(response.status).toBe(200)
+      expect(html).toContain('Old wiki link')
+      expect(html).toContain(`href="${legacyUrl}"`)
+    })
+
     test('keeps HTML examples as literal source when saving pages and comments', async () => {
       const examplePath = 'characterization/code-examples'
       const body = '```html\n<script>example()</script>\n<img src="/example" onerror="example()">\n```'
