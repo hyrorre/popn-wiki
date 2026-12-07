@@ -38,8 +38,12 @@ describe('Image upload validation', () => {
   test('uses the canonical key for R2 writes and alias conflicts', async () => {
     const objects = new Map<string, Uint8Array>()
     const storage = {
-      async head() { throw new Error('R2 uses conditional writes') },
-      async put() { throw new Error('R2 uses conditional writes') }
+      async head() {
+        throw new Error('R2 uses conditional writes')
+      },
+      async put() {
+        throw new Error('R2 uses conditional writes')
+      }
     }
     const bucket = {
       async put(key: string, body: Uint8Array) {
@@ -68,8 +72,9 @@ describe('Image upload validation', () => {
     } finally {
       Reflect.deleteProperty(globalThis, binding)
     }
-    await expect(putImageIfAbsent(storage, 'chart copy.png', png, 'image/png', bucket))
-      .rejects.toMatchObject({ statusCode: 409 })
+    await expect(putImageIfAbsent(storage, 'chart copy.png', png, 'image/png', bucket)).rejects.toMatchObject({
+      statusCode: 409
+    })
   })
 
   test('detects image content types from magic bytes', () => {

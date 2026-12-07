@@ -19,13 +19,7 @@ export default defineEventHandler(async (event) => {
   const image = validateImageContent(body, extension)
 
   try {
-    const putBlob = await putImageIfAbsent(
-      blob,
-      filename,
-      body,
-      image.contentType,
-      getConditionalR2Bucket(event, blob)
-    )
+    const putBlob = await putImageIfAbsent(blob, filename, body, image.contentType, getConditionalR2Bucket(event, blob))
 
     return {
       url: putBlob.pathname,

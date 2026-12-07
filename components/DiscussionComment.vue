@@ -37,8 +37,7 @@ const editTextareaRef = ref<ComponentPublicInstance | null>(null)
 const commentBodyAst = computed(() => {
   if (!props.comment.bodyAst) return null
   try {
-    const parsed =
-      typeof props.comment.bodyAst === 'string' ? JSON.parse(props.comment.bodyAst) : props.comment.bodyAst
+    const parsed = typeof props.comment.bodyAst === 'string' ? JSON.parse(props.comment.bodyAst) : props.comment.bodyAst
     return sanitizeUnknownMdcDocument(parsed)
   } catch {
     return null
@@ -115,9 +114,7 @@ const submitEdit = async () => {
 
 const isAdminDelete = computed(() => user.value?.role === 'admin' && props.comment.userId !== user.value?.id)
 
-const canDelete = computed(
-  () => user.value && (props.comment.userId === user.value.id || user.value.role === 'admin')
-)
+const canDelete = computed(() => user.value && (props.comment.userId === user.value.id || user.value.role === 'admin'))
 
 const submitDelete = async () => {
   const message = isAdminDelete.value

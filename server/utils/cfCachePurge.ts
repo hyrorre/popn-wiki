@@ -72,7 +72,12 @@ function isValidPurgePrefix(prefix: string) {
 }
 
 function formatPurgeErrors(errors: CloudflarePurgeResponse['errors']) {
-  return errors?.map((error) => error.message).filter(Boolean).join('; ') || 'Unknown error'
+  return (
+    errors
+      ?.map((error) => error.message)
+      .filter(Boolean)
+      .join('; ') || 'Unknown error'
+  )
 }
 
 function getErrorMessage(error: unknown) {

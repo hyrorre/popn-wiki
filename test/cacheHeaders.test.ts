@@ -2,10 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { createEvent } from 'h3'
 import { IncomingMessage, ServerResponse } from 'node-mock-http'
 import type { IncomingMessage as NodeIncomingMessage, ServerResponse as NodeServerResponse } from 'node:http'
-import {
-  setNoStoreCacheHeaders,
-  setPublicCdnCacheHeaders
-} from '../server/utils/cacheHeaders'
+import { setNoStoreCacheHeaders, setPublicCdnCacheHeaders } from '../server/utils/cacheHeaders'
 import cacheControlMiddleware from '../server/middleware/cache-control'
 
 function createTestEvent() {

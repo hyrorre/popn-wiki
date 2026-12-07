@@ -177,7 +177,9 @@ function getWorkersCacheExecutionContext(event: H3Event) {
 
 async function getWorkersCache(event: H3Event) {
   try {
-    const workersModule = (await import('cloudflare:workers')) as unknown as { cache?: WorkersCacheExecutionContext['cache'] }
+    const workersModule = (await import('cloudflare:workers')) as unknown as {
+      cache?: WorkersCacheExecutionContext['cache']
+    }
     if (workersModule.cache?.purge) {
       return workersModule.cache
     }
@@ -189,7 +191,12 @@ async function getWorkersCache(event: H3Event) {
 }
 
 function formatPurgeErrors(errors: WorkersCachePurgeResult['errors']) {
-  return errors?.map((error) => error.message).filter(Boolean).join('; ') || 'Unknown error'
+  return (
+    errors
+      ?.map((error) => error.message)
+      .filter(Boolean)
+      .join('; ') || 'Unknown error'
+  )
 }
 
 function getErrorMessage(error: unknown) {

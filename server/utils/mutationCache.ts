@@ -42,9 +42,7 @@ export async function invalidateCommentMutationCaches(
 ): Promise<boolean> {
   await runRequiredCacheInvalidations('CommentMutationCache', [
     { name: 'comment list cache', run: () => invalidateCommentListCache(path) },
-    ...(mutation === 'update'
-      ? []
-      : [{ name: 'recent comments cache', run: () => invalidateRecentCommentsCache() }])
+    ...(mutation === 'update' ? [] : [{ name: 'recent comments cache', run: () => invalidateRecentCommentsCache() }])
   ])
 
   return purgeCommentMutationExternalCaches(event, path)

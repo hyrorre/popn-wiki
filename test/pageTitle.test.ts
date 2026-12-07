@@ -11,15 +11,9 @@ describe('page title resolution', () => {
   })
 
   test('ignores heading examples inside backtick and tilde code fences', () => {
-    const body = [
-      '```md',
-      '# Backtick example',
-      '```',
-      '~~~markdown',
-      '# Tilde example',
-      '~~~',
-      '# Actual title'
-    ].join('\n')
+    const body = ['```md', '# Backtick example', '```', '~~~markdown', '# Tilde example', '~~~', '# Actual title'].join(
+      '\n'
+    )
 
     expect(extractTitleFromMarkdown(body)).toBe('Actual title')
   })

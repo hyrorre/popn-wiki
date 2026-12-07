@@ -1,9 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import {
-  parseClampedInteger,
-  parseIntegerOrFallback,
-  parseStrictIntegerQuery
-} from '../server/utils/queryInteger'
+import { parseClampedInteger, parseIntegerOrFallback, parseStrictIntegerQuery } from '../server/utils/queryInteger'
 
 describe('integer query parsing', () => {
   test('truncates and clamps bounded integers while falling back for non-numeric values', () => {
@@ -43,8 +39,8 @@ describe('integer query parsing', () => {
   })
 
   test('preserves endpoint-specific validation messages', () => {
-    expect(() =>
-      parseStrictIntegerQuery(undefined, { minimum: 1, message: 'ID is required.' })
-    ).toThrow('ID is required.')
+    expect(() => parseStrictIntegerQuery(undefined, { minimum: 1, message: 'ID is required.' })).toThrow(
+      'ID is required.'
+    )
   })
 })
