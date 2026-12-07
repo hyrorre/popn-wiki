@@ -10,6 +10,7 @@ import remarkTableMerge from '~/utils/remark-table-merge'
 import remarkTableColor from '~/utils/remark-table-color'
 import remarkDefinitionList from '~/utils/remark-definition-list'
 import remarkInlineColor from '~/utils/remark-inline-color'
+import remarkLegacyHtml from '~/utils/remark-legacy-html'
 import rehypeLegacyUrl from '~/utils/rehype-legacy-url'
 import rehypeExternalLinks from 'rehype-external-links'
 import rehypeSecurity from '~/utils/rehype-security'
@@ -29,7 +30,8 @@ export const mdcParseOptions: MDCParseOptions = {
       tableMerge: { instance: remarkTableMerge },
       tableColor: { instance: remarkTableColor },
       definitionList: { instance: remarkDefinitionList },
-      inlineColor: { instance: remarkInlineColor }
+      inlineColor: { instance: remarkInlineColor },
+      legacyHtml: { instance: remarkLegacyHtml }
     }
   },
   rehype: {

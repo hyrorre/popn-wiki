@@ -1,4 +1,6 @@
 // https://nuxt.com/docs/api/configuration/nuxt-config
+import { LEGACY_HTML_TAGS } from './utils/markdown-security'
+
 export default defineNuxtConfig({
   compatibilityDate: '2025-05-15',
   devtools: { enabled: true },
@@ -29,6 +31,9 @@ export default defineNuxtConfig({
     sources: ['/api/sitemap']
   },
   mdc: {
+    components: {
+      customElements: LEGACY_HTML_TAGS
+    },
     remarkPlugins: {
       breaks: {
         src: 'remark-breaks'
@@ -47,6 +52,9 @@ export default defineNuxtConfig({
       },
       inlineColor: {
         src: '~/utils/remark-inline-color'
+      },
+      legacyHtml: {
+        src: '~/utils/remark-legacy-html'
       }
     },
     rehypePlugins: {

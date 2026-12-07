@@ -29,6 +29,11 @@ body,
   white-space: pre-wrap;
 }
 
+/* 本文の <span class="nobr"> 用。<nobr> 要素はブラウザーの既定スタイルで折り返さない。 */
+.nobr {
+  white-space: nowrap;
+}
+
 .content {
   font-weight: var(--font-weight-normal);
 

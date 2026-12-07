@@ -147,3 +147,77 @@ test('rejects executable or indirect image sizing styles', async () => {
     expect(JSON.stringify(ast.body)).not.toContain('"style"')
   }
 })
+
+describe('Legacy and semantic HTML tags', () => {
+  test('keeps obsolete but harmless tags and their presentational attributes', async () => {
+    const { ast } = await parseSafeMarkdown(
+      'a <nobr>n</nobr> <big>b</big> <tt>t</tt> <strike>s</strike> <acronym title="T">A</acronym> ' +
+        '<font color="red" face="serif" onclick="alert(1)">f</font> <ins>i</ins> <cite>c</cite> <dfn>d</dfn> ' +
+        '<bdo dir="rtl">r</bdo> <bdi>b</bdi> <ruby><rb>漢</rb><rt>かん</rt></ruby>\n\n<center>\n\n**c**\n\n</center>'
+    )
+    const serialized = JSON.stringify(ast.body)
+
+    for (const tag of [
+      'nobr',
+      'big',
+      'tt',
+      'strike',
+      'acronym',
+      'font',
+      'ins',
+      'cite',
+      'dfn',
+      'bdo',
+      'bdi',
+      'rb',
+      'center'
+    ]) {
+      expect(serialized).toContain(`"tag":"${tag}"`)
+    }
+    expect(serialized).toContain('"color":"red","face":"serif"')
+    expect(serialized).toContain('"dir":"rtl"')
+    expect(serialized).not.toContain('onclick')
+  })
+
+  test('keeps text after a legacy tag that starts a paragraph', async () => {
+    const { ast } = await parseSafeMarkdown('<nobr>Long line</nobr> after\n\n<font color="red">red</font> tail')
+    const [first, second] = ast.body.children
+
+    expect(first).toMatchObject({ tag: 'p' })
+    expect(JSON.stringify(first)).toContain('"tag":"nobr"')
+    expect(JSON.stringify(first)).toContain('" after"')
+    expect(second).toMatchObject({ tag: 'p' })
+    expect(JSON.stringify(second)).toContain('" tail"')
+  })
+
+  test('resolves relative font sizes before HTML parsing drops the sign', async () => {
+    const markdown =
+      '<font size="+1">a</font> <font size=-2>b</font> <font size="+9">c</font> <font size="5">d</font> `<font size="+1">`'
+    const { ast, sanitizedMarkdown } = await parseSafeMarkdown(markdown)
+    const serialized = JSON.stringify(ast.body)
+
+    expect([...serialized.matchAll(/"size":(\d)/g)].map((match) => Number(match[1]))).toEqual([4, 1, 7, 5])
+    expect(serialized).toContain('"value":"<font size=\\"+1\\">"')
+    expect(sanitizedMarkdown).toBe(markdown)
+  })
+
+  test('keeps unsupported obsolete tags unwrapped', async () => {
+    const { ast } = await parseSafeMarkdown('x <marquee>m</marquee> <blink>b</blink>')
+    const serialized = JSON.stringify(ast.body)
+
+    expect(serialized).not.toContain('"tag":"marquee"')
+    expect(serialized).not.toContain('"tag":"blink"')
+    expect(serialized).toContain('"value":"m"')
+  })
+
+  test('permits keyword white-space styles only', async () => {
+    const { ast } = await parseSafeMarkdown(
+      '<span style="white-space: NoWrap; position: fixed">a</span> <span style="white-space: url(https://example.com)">b</span>'
+    )
+    const serialized = JSON.stringify(ast.body)
+
+    expect(serialized).toContain('"style":"white-space: nowrap"')
+    expect(serialized).not.toContain('position')
+    expect(serialized).not.toContain('url(')
+  })
+})

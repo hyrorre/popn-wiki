@@ -1,7 +1,12 @@
 import type { MDCElement, MDCNode, MDCParserResult, MDCRoot } from '@nuxtjs/mdc'
 
 export const MARKDOWN_TABLE_LAYOUT_VERSION = 1
-export const MARKDOWN_RENDER_VERSION = 5
+export const MARKDOWN_RENDER_VERSION = 6
+
+// Obsolete but harmless tags still used by old wiki content. Browsers style them by default.
+// nuxt.config.ts passes them to MDC as custom elements so they render as plain HTML elements
+// instead of being resolved as Vue components.
+export const LEGACY_HTML_TAGS = ['acronym', 'big', 'center', 'font', 'nobr', 'rb', 'rtc', 'strike', 'tt']
 
 type HastNode = {
   type?: string
@@ -12,18 +17,23 @@ type HastNode = {
 }
 
 const SAFE_HTML_TAGS = new Set([
+  ...LEGACY_HTML_TAGS,
   'a',
   'abbr',
   'b',
+  'bdi',
+  'bdo',
   'blockquote',
   'br',
   'caption',
+  'cite',
   'code',
   'col',
   'colgroup',
   'dd',
   'del',
   'details',
+  'dfn',
   'div',
   'dl',
   'dt',
@@ -40,6 +50,7 @@ const SAFE_HTML_TAGS = new Set([
   'i',
   'img',
   'input',
+  'ins',
   'kbd',
   'li',
   'mark',
@@ -382,6 +393,14 @@ function sanitizeStyle(tag: string, value: unknown) {
       SAFE_HTML_TAGS.has(tag) &&
       property === 'text-align' &&
       /^(left|center|right|justify|start|end)$/i.test(styleValue)
+    ) {
+      return [`${property}: ${styleValue.toLowerCase()}`]
+    }
+
+    if (
+      SAFE_HTML_TAGS.has(tag) &&
+      property === 'white-space' &&
+      /^(normal|nowrap|pre|pre-wrap|pre-line|break-spaces)$/i.test(styleValue)
     ) {
       return [`${property}: ${styleValue.toLowerCase()}`]
     }

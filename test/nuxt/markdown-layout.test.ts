@@ -30,3 +30,29 @@ describe('safe HTML layout', () => {
     })
   }
 })
+
+const legacyValue =
+  '<nobr>No break</nobr> after <font color="red" size="+1">red</font>\n\n' +
+  '<center>\n\nCentered\n\n</center>\n\n' +
+  '<span class="nobr">Class</span> <span style="white-space:nowrap">Style</span>'
+describe('legacy HTML tags', () => {
+  for (const mode of ['preview', 'stored'] as const) {
+    test(`renders obsolete tags as plain elements in ${mode}`, async () => {
+      const { ast } = await parseSafeMarkdown(legacyValue)
+      const wrapper =
+        mode === 'preview'
+          ? await mountSuspended(SafeMarkdown, { props: { value: legacyValue } })
+          : await mountSuspended(MDCRenderer, { props: { body: ast.body, data: ast.data } })
+      const paragraph = wrapper.get('nobr').element.parentElement!
+      expect(paragraph.tagName).toBe('P')
+      expect(paragraph.textContent).toBe('No break after red')
+      const font = wrapper.get('font')
+      expect(font.attributes('color')).toBe('red')
+      expect(font.attributes('size')).toBe('4')
+      expect(wrapper.get('center').text()).toBe('Centered')
+      expect(wrapper.get('span.nobr').text()).toBe('Class')
+      expect((wrapper.get('span[style]').element as HTMLElement).style.whiteSpace).toBe('nowrap')
+      wrapper.unmount()
+    })
+  }
+})
