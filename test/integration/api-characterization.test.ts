@@ -2730,6 +2730,28 @@ describe('API characterization', async () => {
       expect(html).toContain(users.editor.name)
     })
 
+    test('anonymous session checks do not mint a cookie and clear stale empty session cookies', async () => {
+      const anonymous = await fetch('/api/_auth/session')
+      expect(anonymous.status).toBe(200)
+      expect(await anonymous.json()).toEqual({})
+      expect(anonymous.headers.get('set-cookie')).toBeNull()
+      expect(anonymous.headers.get('cache-control')).toBe('no-store')
+      expect(anonymous.headers.get('cloudflare-cdn-cache-control')).toBe('no-store')
+
+      const staleCookie = await fetch('/api/_auth/session', {
+        headers: { cookie: 'nuxt-session=stale-empty-cookie' }
+      })
+      expect(staleCookie.status).toBe(200)
+      const clearedCookie = staleCookie.headers.get('set-cookie') ?? ''
+      expect(clearedCookie).toContain('nuxt-session=;')
+      expect(clearedCookie).toMatch(/Max-Age=0|Expires=Thu, 01 Jan 1970/i)
+
+      const signedIn = await fetch('/api/_auth/session', { headers: withSession('editor') })
+      expect(signedIn.status).toBe(200)
+      const signedInBody = (await signedIn.json()) as { user?: { email?: string } }
+      expect(signedInBody.user?.email).toBe(users.editor.email)
+    })
+
     test('viewer-specific app routes are not cached even for anonymous visitors', async () => {
       for (const appPath of [
         `/edit/${path}`,
