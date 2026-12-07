@@ -34,30 +34,28 @@ export function serializeAuthUiHint(hint: AuthUiHint): string {
   return JSON.stringify({ name })
 }
 
-export function readAuthUiHint(
-  storage: Pick<Storage, 'getItem'> | undefined = globalThis.localStorage
-): AuthUiHint | null {
+export function readAuthUiHint(storage?: Pick<Storage, 'getItem'>): AuthUiHint | null {
   try {
-    return parseAuthUiHint(storage?.getItem(AUTH_UI_HINT_STORAGE_KEY))
+    const target = storage ?? globalThis.localStorage
+    return parseAuthUiHint(target?.getItem(AUTH_UI_HINT_STORAGE_KEY))
   } catch {
     return null
   }
 }
 
-export function writeAuthUiHint(
-  hint: AuthUiHint,
-  storage: Pick<Storage, 'setItem'> | undefined = globalThis.localStorage
-): void {
+export function writeAuthUiHint(hint: AuthUiHint, storage?: Pick<Storage, 'setItem'>): void {
   try {
-    storage?.setItem(AUTH_UI_HINT_STORAGE_KEY, serializeAuthUiHint(hint))
+    const target = storage ?? globalThis.localStorage
+    target?.setItem(AUTH_UI_HINT_STORAGE_KEY, serializeAuthUiHint(hint))
   } catch {
     // プライベートブラウジング等で storage が使えない場合は何もしない。
   }
 }
 
-export function clearAuthUiHint(storage: Pick<Storage, 'removeItem'> | undefined = globalThis.localStorage): void {
+export function clearAuthUiHint(storage?: Pick<Storage, 'removeItem'>): void {
   try {
-    storage?.removeItem(AUTH_UI_HINT_STORAGE_KEY)
+    const target = storage ?? globalThis.localStorage
+    target?.removeItem(AUTH_UI_HINT_STORAGE_KEY)
   } catch {
     // storage が使えない場合は何もしない。
   }

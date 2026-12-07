@@ -65,6 +65,28 @@ describe('auth UI hint storage', () => {
     expect(() => clearAuthUiHint(brokenStorage)).not.toThrow()
   })
 
+  test('handles throwing localStorage getter without throwing', () => {
+    const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      get() {
+        throw new DOMException('Access is denied for this document.', 'SecurityError')
+      }
+    })
+
+    try {
+      expect(readAuthUiHint()).toBeNull()
+      expect(() => writeAuthUiHint({ name: 'user' })).not.toThrow()
+      expect(() => clearAuthUiHint()).not.toThrow()
+    } finally {
+      if (originalDescriptor) {
+        Object.defineProperty(globalThis, 'localStorage', originalDescriptor)
+      } else {
+        Reflect.deleteProperty(globalThis, 'localStorage')
+      }
+    }
+  })
+
   test('head script references the storage key and html class name', () => {
     expect(AUTH_UI_HINT_HEAD_SCRIPT).toContain(AUTH_UI_HINT_STORAGE_KEY)
     expect(AUTH_UI_HINT_HEAD_SCRIPT).toContain(AUTH_UI_HINT_CLASS)
