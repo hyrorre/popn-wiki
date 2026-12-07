@@ -2746,6 +2746,16 @@ describe('API characterization', async () => {
       expect(clearedCookie).toContain('nuxt-session=;')
       expect(clearedCookie).toMatch(/Max-Age=0|Expires=Thu, 01 Jan 1970/i)
 
+      // 未キャッシュの Wiki ページを空 Cookie 付きで開いた場合も、SSR 経由の削除ヘッダーが HTML レスポンスに返ること。
+      const staleHtml = await fetch(`/${path}`, {
+        headers: { cookie: 'nuxt-session=stale-empty-cookie' }
+      })
+      expect(staleHtml.status).toBe(200)
+      expect(staleHtml.headers.get('cloudflare-cdn-cache-control')).toBe('no-store')
+      const clearedHtmlCookie = staleHtml.headers.get('set-cookie') ?? ''
+      expect(clearedHtmlCookie).toContain('nuxt-session=;')
+      expect(clearedHtmlCookie).toMatch(/Max-Age=0|Expires=Thu, 01 Jan 1970/i)
+
       const signedIn = await fetch('/api/_auth/session', { headers: withSession('editor') })
       expect(signedIn.status).toBe(200)
       const signedInBody = (await signedIn.json()) as { user?: { email?: string } }
