@@ -10,15 +10,16 @@ const { isSidebarOpen, setRevision, setCanEdit } = usePageActions()
 const { app } = useAppConfig()
 const pendingPage = usePendingPage()
 
-const path = computed(
-  () => (typeof route.params.path === 'string' ? route.params.path : route.params.path?.join('/')) || '/'
-)
+const path = computed(() => {
+  const rawPath = typeof route.params.path === 'string' ? route.params.path : route.params.path?.join('/')
+  // API 側（wikiPathSchema）は前後空白を trim して解決するため、取得・表示・コメント・キャッシュタグで同じパスを使う。
+  return rawPath ? rawPath.trim() : '/'
+})
 const { data: fetchedPage, error: fetchError } = await useFetch<Page>('/api/page', {
   query: { path }
 })
 // 未ログイン向けにキャッシュした HTML を、このページの更新・コメント時に purge できるようにする。
-// API 側（wikiPathSchema）は前後空白を trim して解決するため、取得済みパスまたは trim 済みパスでタグを揃える。
-useHtmlCacheTags([fetchedPage.value?.path ?? path.value.trim()])
+useHtmlCacheTags([path.value])
 
 const page = computed(() => selectNewestPage(path.value, fetchedPage.value, pendingPage.value))
 

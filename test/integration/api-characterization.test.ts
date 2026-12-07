@@ -2667,11 +2667,15 @@ describe('API characterization', async () => {
       expect(response.headers.get('cache-tag')?.split(',')).toContain(getHtmlPageCacheTag(missingPath))
     })
 
-    test('HTML cache tags use the normalized wiki path even when the URL has surrounding spaces', async () => {
+    test('HTML rendering and cache tags use the normalized wiki path even when the URL has surrounding spaces', async () => {
       const response = await fetch(`/${path}%20`)
+      const html = await response.text()
+      const mainHtml = html.match(/<main\b[^>]*>[\s\S]*?<\/main>/)?.[0] ?? ''
 
       expect(response.status).toBe(200)
-      expect(await response.text()).toContain('HTML cache title')
+      // ペイロードではなく、実際に <main> 内へ描画された本文を確認する。
+      expect(mainHtml).toContain('HTML cache title')
+      expect(mainHtml).toContain('html cache body')
       expect(response.headers.get('cloudflare-cdn-cache-control')).toBe('public, max-age=86400')
       expect(response.headers.get('cache-tag')?.split(',')).toContain(getHtmlPageCacheTag(path))
     })
