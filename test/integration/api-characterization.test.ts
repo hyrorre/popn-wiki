@@ -1,13 +1,12 @@
-import { existsSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, readFileSync } from 'node:fs'
 import { IncomingMessage, ServerResponse } from 'node:http'
 import { Socket } from 'node:net'
 import { createEvent, useSession } from 'h3'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createClient, type Client } from '@libsql/client'
-import { afterAll, beforeAll, describe, expect, test } from 'vitest'
-import { fetch, setup, useTestContext } from '@nuxt/test-utils/e2e'
+import { afterAll, beforeAll, describe, expect, inject, test } from 'vitest'
+import { fetch, setup } from '@nuxt/test-utils/e2e'
 import type { MDCElement, MDCNode } from '@nuxtjs/mdc'
 import {
   MARKDOWN_RENDER_VERSION,
@@ -41,7 +40,7 @@ type CommentResponse = {
 }
 
 const rootDir = fileURLToPath(new URL('../..', import.meta.url))
-const testDataDir = join(tmpdir(), `popn-wiki-api-test-${process.pid}`)
+const testDataDir = inject('integrationDataDir')
 const databasePath = join(testDataDir, 'db', 'sqlite.db')
 const emailCapturePath = join(testDataDir, 'resend.jsonl')
 const resendMockPath = fileURLToPath(new URL('../fixtures/resend-mock.ts', import.meta.url))
@@ -60,8 +59,6 @@ const users = {
 
 let database: Client
 const sessions: Partial<Record<keyof typeof users, string>> = {}
-
-rmSync(testDataDir, { recursive: true, force: true })
 
 async function requestJson<T>(path: string, options: JsonRequestOptions = {}) {
   const headers = new Headers(options.headers)
@@ -231,8 +228,6 @@ describe('API characterization', async () => {
       NUXT_CLOUDFLARE_CACHE_PURGE_TOKEN: ''
     }
   })
-  const testContext = useTestContext()
-  testContext.teardown = [...(testContext.teardown ?? []), () => rmSync(testDataDir, { recursive: true, force: true })]
 
   beforeAll(async () => {
     database = createClient({ url: `file:${databasePath}` })
