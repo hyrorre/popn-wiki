@@ -9,6 +9,8 @@ Markdownは保存時のサーバー処理と、プレビュー・保存済みAST
 - コードのハイライトは、検証済みの `--shiki-light/default/dark` 変数と `app.css` の固定ルールで表示する。本文内の `style` 要素は許可しない。
 - `{{ label }}`、`{{ nested.name }}`、`{{ items[0] }}`、`{{ $doc.label }}` はfrontmatter内の文字列・有限数値・真偽値をテキスト化する。式の評価、関数呼び出し、getter、プロトタイプ参照は行わない。
 - 文字色と背景色に加え、固定値の文字揃えと `white-space` のキーワード値（`normal`・`nowrap`・`pre`・`pre-wrap`・`pre-line`・`break-spaces`）を許可する。`display: none` は表セルだけに限定する。
+- 文字サイズは旧Wikiの `[文字]{style="font-size: x-small"}` などで使われるキーワード値（`xx-small`〜`xxx-large`・`smaller`・`larger`）だけを許可する。
+  数値の指定はレイアウトを崩せるため受け付けない。
 - 画像の `width`、`height`、`max-width`、`max-height` は非負の数値と `px`・`%`・`em`・`rem` を許可する。幅・高さの `auto` と最大寸法の `none` も許可する。`url()`・`expression()`・`var()`・`calc()` は寸法として受け付けない。
 - `ruby`・`rt`・`rp` と脚注の `section` を保持する。`ins`・`cite`・`dfn`・`bdi`・`bdo` も保持する。
 - 旧Wikiの本文に残る `nobr`・`font`・`center`・`big`・`tt`・`strike`・`acronym`・`rb`・`rtc` は、非推奨だが安全なため保持し、ブラウザーの既定スタイルで表示する。
@@ -43,7 +45,7 @@ API結合テストで保存される本文を確認する。
 | セル結合・背景色・揃え・不完全な結合・コード内の記号                                      | `test/tableMerge.test.ts`                                              |
 | バインディングの文字列・数値・真偽値・既定値と危険な参照                                  | `test/markdownBindings.test.ts`、`test/nuxt/markdown-bindings.test.ts` |
 | タブ・折りたたみ・バッジ・コード色・画像寸法・ルビ・脚注                                  | `test/nuxt/markdown-{widgets,highlight,layout}.test.ts`                |
-| 非推奨タグ・fontの相対サイズ・旧タグで始まる段落・white-space                             | `test/markdownSecurity.test.ts`、`test/nuxt/markdown-layout.test.ts`   |
+| 非推奨タグ・fontの相対サイズ・旧タグで始まる段落・white-space・font-size                  | `test/markdownSecurity.test.ts`、`test/nuxt/markdown-layout.test.ts`   |
 | 結合表×色×リンク×バインディング、定義リスト、チェックリスト、引用、旧Wikiリンク、脚注往復 | `test/nuxt/markdown-combinations.test.ts`                              |
 | タブ内の表、折りたたみ内のカード・名前付きスロット・コード、再表示の操作                  | `test/nuxt/markdown-combinations.test.ts`                              |
 | 保存・編集・履歴取得・復元、コメント保存・編集・再取得で本文とASTを保持                   | `test/integration/api-characterization.test.ts`                        |

@@ -221,3 +221,16 @@ describe('Legacy and semantic HTML tags', () => {
     expect(serialized).not.toContain('url(')
   })
 })
+
+test('permits keyword font sizes used by old wiki text and rejects numeric sizes', async () => {
+  const { ast } = await parseSafeMarkdown(
+    '[小]{style="font-size: X-Small"} [大]{style="font-size: xx-large; color: red"} ' +
+      '[数値]{style="font-size: 1000px"} [計算]{style="font-size: calc(100vw)"}'
+  )
+  const styles = JSON.stringify(ast.body)
+
+  expect(styles).toContain('"style":"font-size: x-small"')
+  expect(styles).toContain('"style":"font-size: xx-large; color: red"')
+  expect(styles).not.toContain('1000px')
+  expect(styles).not.toContain('calc(')
+})

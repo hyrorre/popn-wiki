@@ -1,7 +1,7 @@
 import type { MDCElement, MDCNode, MDCParserResult, MDCRoot } from '@nuxtjs/mdc'
 
 export const MARKDOWN_TABLE_LAYOUT_VERSION = 1
-export const MARKDOWN_RENDER_VERSION = 6
+export const MARKDOWN_RENDER_VERSION = 7
 
 // Obsolete but harmless tags still used by old wiki content. Browsers style them by default.
 // nuxt.config.ts passes them to MDC as custom elements so they render as plain HTML elements
@@ -401,6 +401,15 @@ function sanitizeStyle(tag: string, value: unknown) {
       SAFE_HTML_TAGS.has(tag) &&
       property === 'white-space' &&
       /^(normal|nowrap|pre|pre-wrap|pre-line|break-spaces)$/i.test(styleValue)
+    ) {
+      return [`${property}: ${styleValue.toLowerCase()}`]
+    }
+
+    // Old wiki text uses keyword sizes such as x-small. Numeric sizes could break the page layout.
+    if (
+      SAFE_HTML_TAGS.has(tag) &&
+      property === 'font-size' &&
+      /^(xx-small|x-small|small|medium|large|x-large|xx-large|xxx-large|smaller|larger)$/i.test(styleValue)
     ) {
       return [`${property}: ${styleValue.toLowerCase()}`]
     }
