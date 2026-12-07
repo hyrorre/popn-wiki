@@ -2667,6 +2667,15 @@ describe('API characterization', async () => {
       expect(response.headers.get('cache-tag')?.split(',')).toContain(getHtmlPageCacheTag(missingPath))
     })
 
+    test('HTML cache tags use the normalized wiki path even when the URL has surrounding spaces', async () => {
+      const response = await fetch(`/${path}%20`)
+
+      expect(response.status).toBe(200)
+      expect(await response.text()).toContain('HTML cache title')
+      expect(response.headers.get('cloudflare-cdn-cache-control')).toBe('public, max-age=86400')
+      expect(response.headers.get('cache-tag')?.split(',')).toContain(getHtmlPageCacheTag(path))
+    })
+
     test('HTML rendered while the page, sidebar, or comment API is failing is not cached', async () => {
       const faultPath = 'characterization/html-faults'
       const { response: seeded } = await requestJson<PageResponse>('/api/page', {
@@ -2718,7 +2727,17 @@ describe('API characterization', async () => {
     })
 
     test('viewer-specific app routes are not cached even for anonymous visitors', async () => {
-      for (const appPath of [`/edit/${path}`, '/search?q=html', '/signin', '/profile', '/reply']) {
+      for (const appPath of [
+        `/edit/${path}`,
+        `/Edit/${path}`,
+        '/search?q=html',
+        '/Search?q=html',
+        '/%73earch?q=html',
+        '/signin',
+        '/SignIn',
+        '/profile',
+        '/reply'
+      ]) {
         const response = await fetch(appPath, { redirect: 'manual' })
 
         expect(response.headers.get('cloudflare-cdn-cache-control')).toBe('no-store')

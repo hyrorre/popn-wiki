@@ -20,11 +20,26 @@ const PRIVATE_PAGE_PREFIXES = [
 type ResponseHeaderRecord = Record<string, string | number | string[] | undefined>
 
 export function isPrivateHtmlPath(pathname: string) {
-  if (pathname.startsWith('/api/') || pathname.startsWith('/_')) {
+  const normalized = normalizePathnameForPrivateCheck(pathname)
+  if (normalized === '/api' || normalized.startsWith('/api/') || normalized.startsWith('/_')) {
     return true
   }
 
-  return PRIVATE_PAGE_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))
+  return PRIVATE_PAGE_PREFIXES.some((prefix) => normalized === prefix || normalized.startsWith(`${prefix}/`))
+}
+
+function normalizePathnameForPrivateCheck(pathname: string) {
+  return pathname
+    .split('/')
+    .map((segment) => {
+      try {
+        return decodeURIComponent(segment)
+      } catch {
+        return segment
+      }
+    })
+    .join('/')
+    .toLowerCase()
 }
 
 /**

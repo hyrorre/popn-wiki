@@ -89,6 +89,8 @@ bunx wrangler d1 migrations list DB --remote
 - Workers Cache のキーには Worker のバージョンが含まれるため、デプロイ直後はキャッシュが空の状態から始まります。
 - キャッシュのキーはURLで、Cookie では分かれません。保存済みのHTMLはログイン中のユーザーにも返り、
   ログイン状態はブラウザで `/api/_auth/session` から取得します。そのため、一瞬だけ未ログインの表示が出ることがあります。
+- HTMLのキャッシュとタグによる purge は Workers Cache を使う前提です（`server/utils/cfCachePurge.ts` の Zone CDN プレフィックス purge は API パスのみが対象）。
+  Cloudflare の Zone 側 Cache Rules（および Page Rules）が HTML パスをキャッシュ対象にしていないことを確認してください。
 
 Locally preview production build:
 

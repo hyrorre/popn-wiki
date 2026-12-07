@@ -36,16 +36,28 @@ describe('anonymous HTML cache', () => {
     for (const path of [
       '/edit/genre/popn',
       '/edit',
+      '/Edit/genre/popn',
+      '/%65dit/genre/popn',
       '/profile',
+      '/Profile',
       '/reply',
       '/search',
+      '/Search',
+      '/%73earch',
       '/signin',
+      '/SignIn',
       '/signup',
       '/forgot',
       '/reset',
+      '/Reset',
       '/verify',
+      '/Verify',
       '/admin/broken-links',
+      '/Admin/broken-links',
+      '/%61dmin/broken-links',
+      '/api',
       '/api/page',
+      '/API/page',
       '/_nuxt/app.js'
     ]) {
       expect(isPrivateHtmlPath(path)).toBe(true)
