@@ -1,4 +1,5 @@
 import { setResponseHeader, type H3Event } from 'h3'
+import { HTML_CACHE_TAG, getHtmlPageCacheTag, getPathTagKey } from '~/shared/cacheTags'
 
 type WorkersCachePurgeOptions =
   | {
@@ -51,7 +52,14 @@ export async function purgeWorkersCacheByTags(event: H3Event, tags: string[]): P
   return purgeWorkersCache(event, { tags })
 }
 
-export async function purgeWorkersCache(event: H3Event, options: WorkersCacheSelectivePurgeOptions): Promise<boolean> {
+/**
+ * Workers Cache を purge する。event はリクエスト外（Nitro task など）では省略でき、
+ * その場合は cloudflare:workers の cache API だけを使う。
+ */
+export async function purgeWorkersCache(
+  event: H3Event | undefined,
+  options: WorkersCacheSelectivePurgeOptions
+): Promise<boolean> {
   const normalizedOptions = normalizeWorkersCachePurgeOptions(options)
   if (!normalizedOptions.tags?.length && !normalizedOptions.pathPrefixes?.length) {
     return true
@@ -92,7 +100,13 @@ export function getSitemapWorkersCacheTags() {
 }
 
 export function getPageMutationWorkersCacheTags(path: string) {
-  return [getLatestPageWorkersCacheTag(path), API_SITEMAP_TAG, API_RECENT_PAGES_TAG, API_RECENT_COMMENTS_TAG]
+  return [
+    getLatestPageWorkersCacheTag(path),
+    getHtmlPageCacheTag(path),
+    API_SITEMAP_TAG,
+    API_RECENT_PAGES_TAG,
+    API_RECENT_COMMENTS_TAG
+  ]
 }
 
 export function getPageMutationWorkersCachePurgeOptions(path: string) {
@@ -115,16 +129,13 @@ export function getRecentCommentsWorkersCacheTags() {
 }
 
 export function getCommentMutationWorkersCacheTags(path: string) {
-  return [`${API_COMMENT_LIST_TAG_PREFIX}${getPathTagKey(path)}`, API_RECENT_COMMENTS_TAG]
+  return [`${API_COMMENT_LIST_TAG_PREFIX}${getPathTagKey(path)}`, getHtmlPageCacheTag(path), API_RECENT_COMMENTS_TAG]
 }
 
 export function getCommentMutationWorkersCachePurgeOptions(paths: string | string[]) {
-  const normalizedPaths = Array.isArray(paths) ? [...new Set(paths)] : [paths]
-
   return {
-    ...(Array.isArray(paths)
-      ? {}
-      : { tags: [...new Set(normalizedPaths.flatMap((path) => getCommentMutationWorkersCacheTags(path)))] }),
+    // 投稿者名の変更などで複数ページに及ぶ場合は、ページごとのタグを列挙せず全 HTML をまとめて purge する。
+    tags: Array.isArray(paths) ? [HTML_CACHE_TAG] : getCommentMutationWorkersCacheTags(paths),
     pathPrefixes: COMMENT_MUTATION_PATH_PREFIXES
   }
 }
@@ -133,23 +144,7 @@ function getLatestPageWorkersCacheTag(path: string) {
   return `${API_PAGE_LATEST_TAG_PREFIX}${getPathTagKey(path)}`
 }
 
-function getPathTagKey(path: string) {
-  return fnv1a32(path)
-}
-
-function fnv1a32(value: string) {
-  let hash = 0x811c9dc5
-  const bytes = new TextEncoder().encode(value)
-
-  for (const byte of bytes) {
-    hash ^= byte
-    hash = Math.imul(hash, 0x01000193)
-  }
-
-  return (hash >>> 0).toString(36)
-}
-
-function normalizeWorkersCacheTags(tags: string[]) {
+export function normalizeWorkersCacheTags(tags: string[]) {
   return [...new Set(tags.filter(isValidWorkersCacheTag))]
 }
 
@@ -171,11 +166,11 @@ function isValidWorkersCachePathPrefix(pathPrefix: string) {
   return pathPrefix.startsWith('/') && !/[?#]/.test(pathPrefix)
 }
 
-function getWorkersCacheExecutionContext(event: H3Event) {
-  return (event.context.cloudflare as { context?: WorkersCacheExecutionContext } | undefined)?.context
+function getWorkersCacheExecutionContext(event: H3Event | undefined) {
+  return (event?.context.cloudflare as { context?: WorkersCacheExecutionContext } | undefined)?.context
 }
 
-async function getWorkersCache(event: H3Event) {
+async function getWorkersCache(event: H3Event | undefined) {
   try {
     const workersModule = (await import('cloudflare:workers')) as unknown as {
       cache?: WorkersCacheExecutionContext['cache']

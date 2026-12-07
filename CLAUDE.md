@@ -48,7 +48,7 @@ Drizzle/Cloudflare D1 commands require `NUXT_HUB_CLOUDFLARE_ACCOUNT_ID`, `NUXT_H
 
 `server/api/` handlers follow Nuxt file-based routing (e.g. `page.get.ts` → `GET /api/page`). DB access uses `db()` from `@nuxthub/db` (Drizzle ORM over Cloudflare D1). Auth state comes from `useUserSession()` (nuxt-auth-utils sessions stored in encrypted cookies).
 
-Page cache lives in NuxtHub KV (`server/utils/pageCache.ts`) and must be invalidated on write — see `invalidateLatestPageCache()`. Input validation uses Zod schemas from `shared/zod/`.
+Responses are cached in Workers Cache by tag (`server/utils/workersCache.ts`); anonymous page HTML is cached too (`server/plugins/htmlCache.ts`, `server/utils/htmlCache.ts`). Writes must purge the affected tags through `server/utils/mutationCache.ts`. Input validation uses Zod schemas from `shared/zod/`.
 
 ### Client (Nuxt / Vue 3)
 

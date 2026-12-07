@@ -3,15 +3,11 @@ import { eq, desc, and } from 'drizzle-orm'
 import { db } from '@nuxthub/db'
 import { isMarkdownAstOutdated, parseSafeMarkdown } from '~/server/utils/markdown'
 import type { H3Event } from 'h3'
-import { getLatestPageCacheKey, getLatestPageCacheVersion, getRevisionPageCacheKey } from '~/server/utils/pageCache'
 import { CDN_CACHE_TTL, setNoStoreCacheHeaders, setPublicCdnCacheHeaders } from '~/server/utils/cacheHeaders'
 import { getPageResponseWorkersCacheTags, setWorkersCacheTags } from '~/server/utils/workersCache'
 import { parseStrictIntegerQuery } from '~/server/utils/queryInteger'
 import { parseZodValue } from '~/server/utils/validation'
 import { wikiPathSchema } from '~/shared/zod'
-
-const LATEST_PAGE_TTL = CDN_CACHE_TTL.pageLatest
-const REVISION_PAGE_TTL = CDN_CACHE_TTL.pageRevision
 
 type PageQuery = {
   path: string
@@ -19,13 +15,13 @@ type PageQuery = {
   fresh: boolean
 }
 
-type CachedPage = typeof pagesTable.$inferSelect
-
+// KV にはキャッシュしない。主キー (path, revision) で 1 行読むだけなので D1 の rows read はほぼ 1 行で、
+// KV の読み取り（バージョンキー＋本体）や書き込みより安い。外部からの取得は Workers Cache が受ける。
 export default defineEventHandler(async (event) => {
   const query = parsePageQuery(event)
 
   if (query.revision !== undefined) {
-    const data = await withRevisionCache(event, query)
+    const data = await readRevisionPage(event, query)
     setPublicCdnCacheHeaders(event, CDN_CACHE_TTL.pageRevision, { immutable: true })
     setWorkersCacheTags(event, getPageResponseWorkersCacheTags(query.path, query.revision))
     return data
@@ -36,32 +32,11 @@ export default defineEventHandler(async (event) => {
     return readLatestPage(event, query)
   }
 
-  const data = await withLatestCache(event, query)
+  const data = await readLatestPage(event, query)
   setPublicCdnCacheHeaders(event, CDN_CACHE_TTL.pageLatest)
   setWorkersCacheTags(event, getPageResponseWorkersCacheTags(query.path))
   return data
 })
-
-async function withLatestCache(event: H3Event, query: PageQuery) {
-  const version = await getLatestPageCacheVersion(query.path)
-  const key = getLatestPageCacheKey(query.path, version)
-  const cached = await useStorage('cache').getItem<CachedPage>(key)
-  if (cached) return cached
-
-  const data = await readLatestPage(event, query)
-  event.waitUntil(useStorage('cache').setItem(key, data, { ttl: LATEST_PAGE_TTL }))
-  return data
-}
-
-async function withRevisionCache(event: H3Event, query: PageQuery) {
-  const key = getRevisionPageCacheKey(query.path, query.revision!)
-  const cached = await useStorage('cache').getItem<CachedPage>(key)
-  if (cached) return cached
-
-  const data = await readRevisionPage(event, query)
-  event.waitUntil(useStorage('cache').setItem(key, data, { ttl: REVISION_PAGE_TTL }))
-  return data
-}
 
 function parsePageQuery(event: H3Event): PageQuery {
   const query = getQuery(event)
@@ -101,6 +76,7 @@ async function readLatestPage(event: H3Event, query: PageQuery) {
     .from(pagesTable)
     .where(eq(pagesTable.path, query.path))
     .orderBy(desc(pagesTable.revision))
+    .limit(1)
     .get()
 
   if (!data) {

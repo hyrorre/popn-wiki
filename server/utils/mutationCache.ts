@@ -1,6 +1,4 @@
 import type { H3Event } from 'h3'
-import { invalidateCommentListCache } from '~/server/utils/commentCache'
-import { invalidateLatestPageCache } from '~/server/utils/pageCache'
 import { invalidateRecentCommentsCache } from '~/server/utils/recentCommentsCache'
 import { invalidateRecentPagesCache } from '~/server/utils/recentPagesCache'
 import {
@@ -21,7 +19,6 @@ type CacheInvalidationOperation = {
 
 export async function invalidatePageMutationCaches(event: H3Event, path: string): Promise<boolean> {
   await runRequiredCacheInvalidations('PageMutationCache', [
-    { name: 'latest page cache', run: () => invalidateLatestPageCache(path) },
     { name: 'recent pages cache', run: () => invalidateRecentPagesCache() },
     { name: 'recent comments cache', run: () => invalidateRecentCommentsCache() }
   ])
@@ -40,15 +37,16 @@ export async function invalidateCommentMutationCaches(
   path: string,
   mutation: 'create' | 'update' | 'delete'
 ): Promise<boolean> {
-  await runRequiredCacheInvalidations('CommentMutationCache', [
-    { name: 'comment list cache', run: () => invalidateCommentListCache(path) },
-    ...(mutation === 'update' ? [] : [{ name: 'recent comments cache', run: () => invalidateRecentCommentsCache() }])
-  ])
+  if (mutation !== 'update') {
+    await runRequiredCacheInvalidations('CommentMutationCache', [
+      { name: 'recent comments cache', run: () => invalidateRecentCommentsCache() }
+    ])
+  }
 
   return purgeCommentMutationExternalCaches(event, path)
 }
 
-export async function purgeCommentMutationExternalCaches(event: H3Event, paths: string | string[]) {
+export async function purgeCommentMutationExternalCaches(event: H3Event | undefined, paths: string | string[]) {
   return runBestEffortCacheInvalidations('CommentExternalCache', [
     {
       name: 'Workers Cache',

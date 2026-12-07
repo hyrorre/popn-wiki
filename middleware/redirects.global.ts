@@ -1,21 +1,14 @@
 import { parseURL } from 'ufo'
 import { legacyImageRedirectPath } from '~/utils/legacyImage'
+import { decodeRedirectPath, legacyPageRedirectPath } from '~/utils/legacyPageRedirect'
 
+// 直接アクセスは server/middleware/redirects.ts が SSR 前に転送する。ここはクライアント内のリンク遷移用。
 export default defineNuxtRouteMiddleware((to) => {
   const path = to.path
 
-  if (path === '/start') {
-    return navigateTo('/', { redirectCode: 301 })
-  }
-
-  const commentArchiveMatch = path.match(/^\/その他\/comment\/(.+)_\/(\d+)$/)
-  if (commentArchiveMatch) {
-    return navigateTo(`/その他/comment/${commentArchiveMatch[1]}/${commentArchiveMatch[2]}`, { redirectCode: 301 })
-  }
-
-  const difficultyLevelMatch = path.match(/^\/難易度表\/lv\d+\/(.+)$/i)
-  if (difficultyLevelMatch) {
-    return navigateTo(`/難易度表/${difficultyLevelMatch[1]}`, { redirectCode: 301 })
+  const pagePath = legacyPageRedirectPath(decodeRedirectPath(path))
+  if (pagePath) {
+    return navigateTo(pagePath, { redirectCode: 301 })
   }
 
   // /score/start/*.{png,jpg,gif,webp} or /_media/score/start/*.* -> /api/image/*

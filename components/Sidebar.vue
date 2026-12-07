@@ -6,6 +6,8 @@ const { items } = useNavigation()
 const { data: page } = await useFetch('/api/page', {
   query: { path: 'sidebar' }
 })
+// サイドバーは全ページの HTML に含まれるため、sidebar ページの更新時はそれらのキャッシュも purge する。
+useHtmlCacheTags(['sidebar'])
 
 // AST をパースして保持（API からは JSON 文字列で届く）
 const mdcAst = computed(() => {

@@ -2,7 +2,6 @@ import { commentsTable, usersTable } from '../db/schema'
 import { eq, desc, asc, aliasedTable, sql, and, isNull, inArray, lt } from 'drizzle-orm'
 import { db } from '@nuxthub/db'
 import type { H3Event } from 'h3'
-import { getCommentListCacheRawKey, getCommentListCacheVersion } from '~/server/utils/commentCache'
 import { CDN_CACHE_TTL, setNoStoreCacheHeaders, setPublicCdnCacheHeaders } from '~/server/utils/cacheHeaders'
 import { getCommentListWorkersCacheTags, setWorkersCacheTags } from '~/server/utils/workersCache'
 import { parseStrictIntegerQuery, parseIntegerOrFallback } from '~/server/utils/queryInteger'
@@ -10,7 +9,6 @@ import { parseZodValue } from '~/server/utils/validation'
 import { wikiPathSchema } from '~/shared/zod'
 import { COMMENT_TREE_MAX_DEPTH } from '~/shared/commentLimits'
 
-const COMMENT_LIST_MAX_AGE = 60 * 60 * 2
 const COMMENT_LIST_MAX_LIMIT = 100
 
 const COMMENT_TREE_MAX_NODES = 5_000
@@ -23,50 +21,22 @@ type CommentListQuery = {
   threadId?: number
 }
 
-const cachedCommentListHandler = defineCachedEventHandler(
-  async (event) => {
-    return readCommentList(event, getCommentListQuery(event))
-  },
-  {
-    group: 'comments',
-    name: 'list',
-    maxAge: COMMENT_LIST_MAX_AGE,
-    swr: true,
-    getKey: async (event) => {
-      const query = getCommentListQuery(event)
-      const version = await getCommentListCacheVersion(query.path)
-      return `${getCommentListCacheRawKey(query.path, query.page, query.limit, version)}:tree-v2`
-    }
-  }
-)
-
+// KV にはキャッシュしない。インデックス（comments_roots_recent_idx / comments_reply_idx）があれば
+// 1 回の読み取りは返すコメント数程度の rows read で済み、ロングテールのページでほぼ毎回外れていた
+// KV キャッシュの読み書きより安い。外部からの取得は Workers Cache と HTML キャッシュが受ける。
 export default defineEventHandler(async (event) => {
-  event.context.commentListQuery = parseCommentListQuery(event)
+  const query = parseCommentListQuery(event)
+  const result = await readCommentList(query)
 
-  const query = getCommentListQuery(event)
   if (query.fresh || query.threadId !== undefined) {
-    const result = await readCommentList(event, query)
     setNoStoreCacheHeaders(event)
     return result
   }
 
-  const result = await cachedCommentListHandler(event)
-  if (!event.node.res.headersSent) {
-    setPublicCdnCacheHeaders(event, CDN_CACHE_TTL.commentList)
-    setWorkersCacheTags(event, getCommentListWorkersCacheTags(query.path))
-  }
+  setPublicCdnCacheHeaders(event, CDN_CACHE_TTL.commentList)
+  setWorkersCacheTags(event, getCommentListWorkersCacheTags(query.path))
   return result
 })
-
-function getCommentListQuery(event: H3Event): CommentListQuery {
-  const query = event.context.commentListQuery as CommentListQuery | undefined
-
-  if (!query) {
-    throw createError({ statusCode: 500, message: 'Comment list query is missing.' })
-  }
-
-  return query
-}
 
 function parseCommentListQuery(event: H3Event): CommentListQuery {
   const query = getQuery(event)
@@ -85,7 +55,7 @@ function parseCommentListQuery(event: H3Event): CommentListQuery {
   }
 }
 
-async function readCommentList(event: H3Event, query: CommentListQuery) {
+async function readCommentList(query: CommentListQuery) {
   const offset = (query.page - 1) * query.limit
   const rootCondition = and(
     eq(commentsTable.path, query.path),

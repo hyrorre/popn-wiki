@@ -1,4 +1,5 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
+import { HTML_CACHE_TAG } from '../shared/cacheTags'
 import { createEvent } from 'h3'
 import type { IncomingMessage as NodeIncomingMessage, ServerResponse as NodeServerResponse } from 'node:http'
 import { IncomingMessage, ServerResponse } from 'node-mock-http'
@@ -96,7 +97,18 @@ describe('Workers Cache', () => {
     const success = await purgeWorkersCache(event, options)
 
     expect(success).toBe(true)
-    expect(receivedOptions?.tags).toBeUndefined()
+    // 複数ページに及ぶ変更（投稿者名の変更など）は、ページごとのタグではなく全 HTML をまとめて purge する。
+    expect(receivedOptions?.tags).toEqual([HTML_CACHE_TAG])
     expect(receivedOptions?.pathPrefixes).toEqual(['/api/comment'])
+  })
+
+  test('purges through the cloudflare:workers module when no request event is available', async () => {
+    // Nitro task などリクエスト外の呼び出し。ローカルには cloudflare:workers が無いので失敗として報告する。
+    const warning = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      expect(await purgeWorkersCache(undefined, getCommentMutationWorkersCachePurgeOptions(['genre/popn']))).toBe(false)
+    } finally {
+      warning.mockRestore()
+    }
   })
 })

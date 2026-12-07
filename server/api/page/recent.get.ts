@@ -2,7 +2,7 @@ import { pagesTable } from '../../db/schema'
 import { eq, desc, and, aliasedTable, gt, notExists, sql } from 'drizzle-orm'
 import { db } from '@nuxthub/db'
 import { getRecentPagesCacheKey, getRecentPagesCacheVersion, RECENT_PAGES_TTL } from '~/server/utils/recentPagesCache'
-import { CDN_CACHE_TTL, setPublicCdnCacheHeaders } from '~/server/utils/cacheHeaders'
+import { BROWSER_CACHE_TTL, CDN_CACHE_TTL, setPublicCdnCacheHeaders } from '~/server/utils/cacheHeaders'
 import { getRecentPagesWorkersCacheTags, setWorkersCacheTags } from '~/server/utils/workersCache'
 import { parseClampedInteger, parseIntegerOrFallback } from '~/server/utils/queryInteger'
 
@@ -17,7 +17,7 @@ export default defineEventHandler(async (event) => {
   const cacheKey = getRecentPagesCacheKey({ limit, page, includeMinor }, version)
   const cached = await useStorage('cache').getItem(cacheKey)
   if (cached) {
-    setPublicCdnCacheHeaders(event, CDN_CACHE_TTL.recentList)
+    setPublicCdnCacheHeaders(event, CDN_CACHE_TTL.recentList, { browser: BROWSER_CACHE_TTL.recentList })
     setWorkersCacheTags(event, getRecentPagesWorkersCacheTags())
     return cached
   }
@@ -117,7 +117,7 @@ export default defineEventHandler(async (event) => {
 
   const result = { data, total: countResult?.count ?? 0 }
   event.waitUntil(useStorage('cache').setItem(cacheKey, result, { ttl: RECENT_PAGES_TTL }))
-  setPublicCdnCacheHeaders(event, CDN_CACHE_TTL.recentList)
+  setPublicCdnCacheHeaders(event, CDN_CACHE_TTL.recentList, { browser: BROWSER_CACHE_TTL.recentList })
   setWorkersCacheTags(event, getRecentPagesWorkersCacheTags())
   return result
 })

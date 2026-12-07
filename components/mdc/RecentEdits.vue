@@ -21,12 +21,16 @@ const container = ref<HTMLElement | null>(null)
 const page = ref(1)
 const jumpPage = ref(1)
 
+// サイドバーで全ページに表示されるため SSR しない。SSR すると、どのページを編集しても
+// 全ページのキャッシュ済み HTML が古くなる。一覧 API 自体は Workers Cache から返る。
 const { data: response, status } = await useFetch<Response>('/api/page/recent', {
   query: {
     limit: Number(props.limit),
     page,
     includeMinor: props.includeMinor.toString()
-  }
+  },
+  server: false,
+  lazy: true
 })
 
 const pages = computed(() => response.value?.data ?? [])
@@ -50,7 +54,7 @@ watch(page, (newVal) => {
 
 <template>
   <div ref="container" class="my-3">
-    <p v-if="status === 'pending'" class="text-muted">読み込み中...</p>
+    <p v-if="status === 'idle' || status === 'pending'" class="text-muted">読み込み中...</p>
     <p v-else-if="!pages.length" class="text-muted">最近の編集はありません。</p>
 
     <ul v-else>

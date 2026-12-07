@@ -16,6 +16,8 @@ const path = computed(
 const { data: fetchedPage, error: fetchError } = await useFetch<Page>('/api/page', {
   query: { path }
 })
+// 未ログイン向けにキャッシュした HTML を、このページの更新・コメント時に purge できるようにする。
+useHtmlCacheTags([path.value])
 
 const page = computed(() => selectNewestPage(path.value, fetchedPage.value, pendingPage.value))
 

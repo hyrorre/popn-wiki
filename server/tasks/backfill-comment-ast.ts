@@ -2,8 +2,8 @@ import { db } from '@nuxthub/db'
 import { and, asc, eq, isNull, sql } from 'drizzle-orm'
 import { commentsTable } from '../db/schema'
 import { parseBackfillCommentAstPayload } from '../utils/adminTaskPayload'
-import { invalidateCommentListCache } from '../utils/commentCache'
 import { parseSafeMarkdown } from '../utils/markdown'
+import { purgeCommentMutationExternalCaches } from '../utils/mutationCache'
 import { MARKDOWN_RENDER_VERSION, MARKDOWN_TABLE_LAYOUT_VERSION } from '~/utils/markdown-security'
 
 export default defineTask({
@@ -52,7 +52,10 @@ export default defineTask({
       }
     }
 
-    await Promise.all([...touchedPaths].map((path) => invalidateCommentListCache(path)))
+    // 書き換えた AST はコメント一覧 API とページの HTML キャッシュに含まれるため、外部キャッシュを purge する。
+    if (touchedPaths.size > 0) {
+      await purgeCommentMutationExternalCaches(undefined, [...touchedPaths])
+    }
 
     return {
       result: {

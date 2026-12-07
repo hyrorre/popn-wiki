@@ -6,7 +6,7 @@ import {
   getRecentCommentsCacheVersion,
   RECENT_COMMENTS_TTL
 } from '~/server/utils/recentCommentsCache'
-import { CDN_CACHE_TTL, setPublicCdnCacheHeaders } from '~/server/utils/cacheHeaders'
+import { BROWSER_CACHE_TTL, CDN_CACHE_TTL, setPublicCdnCacheHeaders } from '~/server/utils/cacheHeaders'
 import { getRecentCommentsWorkersCacheTags, setWorkersCacheTags } from '~/server/utils/workersCache'
 import { parseClampedInteger, parseIntegerOrFallback } from '~/server/utils/queryInteger'
 
@@ -20,7 +20,7 @@ export default defineEventHandler(async (event) => {
   const cacheKey = getRecentCommentsCacheKey({ limit, page }, version)
   const cached = await useStorage('cache').getItem(cacheKey)
   if (cached) {
-    setPublicCdnCacheHeaders(event, CDN_CACHE_TTL.recentList)
+    setPublicCdnCacheHeaders(event, CDN_CACHE_TTL.recentList, { browser: BROWSER_CACHE_TTL.recentList })
     setWorkersCacheTags(event, getRecentCommentsWorkersCacheTags())
     return cached
   }
@@ -62,7 +62,7 @@ export default defineEventHandler(async (event) => {
   const data = rows.map(({ total: _, ...rest }) => rest)
   const result = { data, total }
   event.waitUntil(useStorage('cache').setItem(cacheKey, result, { ttl: RECENT_COMMENTS_TTL }))
-  setPublicCdnCacheHeaders(event, CDN_CACHE_TTL.recentList)
+  setPublicCdnCacheHeaders(event, CDN_CACHE_TTL.recentList, { browser: BROWSER_CACHE_TTL.recentList })
   setWorkersCacheTags(event, getRecentCommentsWorkersCacheTags())
   return result
 })

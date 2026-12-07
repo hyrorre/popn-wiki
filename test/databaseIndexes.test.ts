@@ -26,6 +26,49 @@ describe('migrated database lookup indexes', () => {
     }
   })
 
+  test('comment tree traversal follows the reply index instead of building an automatic index', () => {
+    // GET /api/comment の再帰CTEと同じ形。インデックスが無いとSQLiteは実行ごとに
+    // comments 全件から一時インデックスを作り、1回で全コメント分の rows read が発生する。
+    const details = plan(`with "tree" as (
+        select "id", "path", "body", "body_ast", "reply_to", "user_id", "created_at", "updated_at",
+          0 as "depth", "created_at" as "rootCreatedAt"
+        from "comments"
+        where ("comments"."id" in (
+          select "id" from "comments"
+          where ("comments"."path" = 'target' and "comments"."reply_to" is null and "comments"."deleted_at" is null)
+          order by "comments"."created_at" desc limit 20 offset 0
+        ) and "comments"."deleted_at" is null)
+        union all
+        select "comments"."id", "comments"."path", "comments"."body", "comments"."body_ast", "comments"."reply_to",
+          "comments"."user_id", "comments"."created_at", "comments"."updated_at",
+          tree.depth + 1 as "depth", tree.rootCreatedAt as "rootCreatedAt"
+        from "comments" inner join tree on "comments"."reply_to" = tree.id
+        where ("comments"."deleted_at" is null and tree.depth < 100)
+        limit 5001
+      )
+      select "tree"."id", "users"."name", "parent_profiles"."name"
+      from "tree"
+      left join "users" on "tree"."user_id" = "users"."id"
+      left join "comments" "parent_comments" on "tree"."reply_to" = "parent_comments"."id"
+      left join "users" "parent_profiles" on "parent_comments"."user_id" = "parent_profiles"."id"
+      order by tree.rootCreatedAt desc, "tree"."created_at" asc`)
+
+    expect(details).toContain('SEARCH comments USING INDEX comments_reply_idx (reply_to=?)')
+    expect(details).toContain('comments_roots_recent_idx')
+    expect(details).not.toContain('AUTOMATIC')
+  })
+
+  test('the production repair script recreates every 0012 index idempotently', () => {
+    const repair = readFileSync(new URL('../scripts/d1/repair-0012-indexes.sql', import.meta.url), 'utf8')
+    const migration = readFileSync(new URL('0012_optimize_comment_and_recent_reads.sql', migrations), 'utf8')
+    const indexNames = (sql: string) => [...sql.matchAll(/CREATE INDEX (?:IF NOT EXISTS )?`([^`]+)`/g)].map((m) => m[1])
+
+    expect(indexNames(repair).sort()).toEqual(indexNames(migration).sort())
+    expect(repair).not.toMatch(/CREATE INDEX `/)
+    // 既に全インデックスがある状態で再実行してもエラーにならない。
+    expect(() => database.exec(repair)).not.toThrow()
+  })
+
   test('root pagination excludes replies in its ordered index', () => {
     const details = plan(`SELECT id FROM comments
       WHERE path = 'target' AND reply_to IS NULL AND deleted_at IS NULL

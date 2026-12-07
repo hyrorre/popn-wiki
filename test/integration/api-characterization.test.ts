@@ -8,6 +8,7 @@ import { createClient, type Client } from '@libsql/client'
 import { afterAll, beforeAll, describe, expect, inject, test } from 'vitest'
 import { fetch, setup } from '@nuxt/test-utils/e2e'
 import type { MDCElement, MDCNode } from '@nuxtjs/mdc'
+import { HTML_CACHE_TAG, getHtmlPageCacheTag } from '../../shared/cacheTags'
 import {
   MARKDOWN_RENDER_VERSION,
   MARKDOWN_TABLE_LAYOUT_VERSION,
@@ -2519,7 +2520,7 @@ describe('API characterization', async () => {
     const path = 'characterization/cache'
     let firstCommentId = 0
 
-    test('a page mutation invalidates a previously populated latest-page cache entry', async () => {
+    test('a page mutation is reflected in the next latest-page read', async () => {
       await requestJson<PageResponse>('/api/page', {
         method: 'PUT',
         headers: withSession('editor'),
@@ -2539,7 +2540,7 @@ describe('API characterization', async () => {
       expect(afterMutation.response.headers.get('cloudflare-cdn-cache-control')).toBe('public, max-age=86400')
     })
 
-    test('a comment mutation switches a populated comment-list cache to a new version', async () => {
+    test('a comment mutation is reflected in the next comment-list read', async () => {
       const first = await requestJson<CommentResponse>('/api/comment', {
         method: 'POST',
         headers: withSession('editor', { 'cf-connecting-ip': '203.0.113.41' }),
@@ -2601,6 +2602,97 @@ describe('API characterization', async () => {
       expect(afterMutation.payload.total).toBe(primed.payload.total + 1)
       expect(afterMutation.payload.data).toContainEqual(expect.objectContaining({ path: secondPath }))
       expect(afterMutation.response.headers.get('cloudflare-cdn-cache-control')).toBe('public, max-age=600')
+      // サイドバーで全ページから取得するため、同じ閲覧者のページ移動ではブラウザに短時間だけ再利用させる。
+      expect(afterMutation.response.headers.get('cache-control')).toBe('public, max-age=60')
+    })
+  })
+
+  describe.sequential('anonymous HTML cache contracts', () => {
+    const path = 'characterization/html'
+    const missingPath = 'characterization/html-missing'
+
+    test('seeds a sidebar with a recent-edits widget and a cached page', async () => {
+      for (const [pagePath, body] of [
+        ['sidebar', '## メニュー\n* [HTML](/characterization/html)\n\n## 最新の編集\n:RecentEdits{hideDetail="true"}'],
+        [path, '# HTML cache title\n\nhtml cache body']
+      ] as const) {
+        const current = await requestJson<PageResponse>(`/api/page?path=${encodeURIComponent(pagePath)}&fresh=1`)
+        const { response } = await requestJson<PageResponse>('/api/page', {
+          method: 'PUT',
+          headers: withSession('editor'),
+          body: { path: pagePath, body, baseRevision: current.response.ok ? current.payload.revision : 0 }
+        })
+        expect(response.status).toBe(200)
+      }
+    })
+
+    test('anonymous wiki page HTML is CDN-cacheable and tagged with every wiki page it renders', async () => {
+      const response = await fetch(`/${path}`)
+      const html = await response.text()
+      const tags = response.headers.get('cache-tag')?.split(',') ?? []
+
+      expect(response.status).toBe(200)
+      expect(response.headers.get('content-type')).toContain('text/html')
+      expect(response.headers.get('set-cookie')).toBeNull()
+      expect(response.headers.get('cache-control')).toBe('no-store')
+      expect(response.headers.get('cloudflare-cdn-cache-control')).toBe('public, max-age=86400')
+      expect(response.headers.get('cdn-cache-control')).toBe('public, max-age=86400')
+      expect(tags).toEqual(
+        expect.arrayContaining([HTML_CACHE_TAG, getHtmlPageCacheTag(path), getHtmlPageCacheTag('sidebar')])
+      )
+      expect(html).toContain('HTML cache title')
+      // 最新の編集は全ページで変わるため SSR せず、クライアントで取得する。
+      expect(html).toContain('読み込み中...')
+      expect(html).not.toContain('最近の編集はありません。')
+      // キャッシュする HTML にはログイン中の表示を含めない。
+      expect(html).toContain('ログイン')
+    })
+
+    test('missing pages are cached under their own tag so creating the page purges them', async () => {
+      const response = await fetch(`/${missingPath}`)
+
+      expect(response.status).toBe(200)
+      expect(await response.text()).toContain('このページはまだ存在しません。')
+      expect(response.headers.get('cloudflare-cdn-cache-control')).toBe('public, max-age=86400')
+      expect(response.headers.get('cache-tag')?.split(',')).toContain(getHtmlPageCacheTag(missingPath))
+    })
+
+    test('signed-in requests render the viewer and are never stored in the shared cache', async () => {
+      const response = await fetch(`/${path}`, { headers: withSession('editor') })
+      const html = await response.text()
+
+      expect(response.status).toBe(200)
+      expect(response.headers.get('cache-control')).toBe('no-store')
+      expect(response.headers.get('cloudflare-cdn-cache-control')).toBe('no-store')
+      expect(response.headers.get('cache-tag')).toBeNull()
+      expect(html).toContain(users.editor.name)
+    })
+
+    test('viewer-specific app routes are not cached even for anonymous visitors', async () => {
+      for (const appPath of [`/edit/${path}`, '/search?q=html', '/signin', '/profile', '/reply']) {
+        const response = await fetch(appPath, { redirect: 'manual' })
+
+        expect(response.headers.get('cloudflare-cdn-cache-control')).toBe('no-store')
+        expect(response.headers.get('cache-tag')).toBeNull()
+      }
+    })
+
+    test('legacy page URLs redirect before SSR with a cacheable permanent redirect', async () => {
+      for (const [from, to] of [
+        ['/start', '/'],
+        [`/${encodeURIComponent('難易度表')}/lv48/${encodeURIComponent('曲名')}`, encodeURI('/難易度表/曲名')],
+        [
+          `/${encodeURIComponent('その他')}/comment/${encodeURIComponent('質問箱')}_/12`,
+          encodeURI('/その他/comment/質問箱/12')
+        ]
+      ] as const) {
+        const response = await fetch(from, { redirect: 'manual' })
+
+        expect(response.status).toBe(301)
+        expect(response.headers.get('location')).toBe(to)
+        expect(response.headers.get('cloudflare-cdn-cache-control')).toBe('public, max-age=86400')
+        expect(response.headers.get('cache-control')).toBe('public, max-age=86400')
+      }
     })
   })
 })
