@@ -3,6 +3,7 @@ import { getQuery } from 'h3'
 import { defineComponent } from 'vue'
 import { mountSuspended, registerEndpoint } from '@nuxt/test-utils/runtime'
 import Discussion from '../../components/Discussion.vue'
+import { formatDate } from '../../utils/formatDate'
 
 const root = { id: 1, body: 'root', replyTo: null, createdAt: '2026-01-01' }
 const child = { id: 2, body: 'child', replyTo: 1, createdAt: '2026-01-02' }
@@ -24,6 +25,13 @@ const DiscussionCommentStub = defineComponent({
 })
 
 const stubs = { DiscussionComment: DiscussionCommentStub, SafeMarkdown: true, MarkdownToolbar: true }
+
+test('reused comment date formatters preserve the configured date and time including invalid inputs', () => {
+  const { format } = useAppConfig()
+  for (const value of ['2026-01-01T23:45:00Z', '2026-05-01T02:25:00Z', 'invalid']) {
+    expect(formatDate(value)).toBe(new Date(value).toLocaleDateString(format.locale, format.dateTimeFormatOptions))
+  }
+})
 
 describe('Discussion continuations', () => {
   test('loads omitted replies without duplicating the boundary comment', async () => {

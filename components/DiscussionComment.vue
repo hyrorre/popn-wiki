@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { ComponentPublicInstance } from 'vue'
 import type { Comment } from '~/shared/types'
+import { wikiProse } from '~/utils/wikiProse'
 import { sanitizeUnknownMdcDocument } from '~/utils/markdown-security'
 
 const props = withDefaults(
@@ -183,6 +184,7 @@ const submitDelete = async () => {
       <div v-else class="text-foreground leading-relaxed">
         <MDCRenderer
           v-if="commentBodyAst"
+          :components="wikiProse"
           :body="commentBodyAst.body"
           :data="commentBodyAst.data"
           class="content prose prose-sm dark:prose-invert max-w-none"

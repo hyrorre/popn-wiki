@@ -1,9 +1,10 @@
 import { describe, expect, spyOn, test } from 'bun:test'
-import { HTML_CACHE_TAG } from '../shared/cacheTags'
+import { ALL_DISCUSSIONS_TAG, getDiscussionCacheTag } from '../shared/cacheTags'
 import { createEvent } from 'h3'
 import type { IncomingMessage as NodeIncomingMessage, ServerResponse as NodeServerResponse } from 'node:http'
 import { IncomingMessage, ServerResponse } from 'node-mock-http'
 import {
+  getCommentListWorkersCacheTags,
   getCommentMutationWorkersCachePurgeOptions,
   getPageMutationWorkersCacheTags,
   getPageMutationWorkersCachePurgeOptions,
@@ -79,7 +80,7 @@ describe('Workers Cache', () => {
     expect(receivedOptions?.pathPrefixes).toEqual(['/api/page', '/api/sitemap', '/api/comment/recent', '/sitemap.xml'])
   })
 
-  test('comment mutations purge every cached comment response by path', async () => {
+  test('comment mutations purge just the affected discussions and recent comments', async () => {
     const event = createTestEvent()
     let receivedOptions: { tags?: string[]; pathPrefixes?: string[] } | undefined
     event.context.cloudflare = {
@@ -97,9 +98,23 @@ describe('Workers Cache', () => {
     const success = await purgeWorkersCache(event, options)
 
     expect(success).toBe(true)
-    // 複数ページに及ぶ変更（投稿者名の変更など）は、ページごとのタグではなく全 HTML をまとめて purge する。
-    expect(receivedOptions?.tags).toEqual([HTML_CACHE_TAG])
-    expect(receivedOptions?.pathPrefixes).toEqual(['/api/comment'])
+    expect(receivedOptions).toEqual({
+      tags: [
+        getDiscussionCacheTag('genre/popn'),
+        getDiscussionCacheTag('series/ac'),
+        ...getRecentCommentsWorkersCacheTags()
+      ]
+    })
+  })
+
+  test('falls back to all discussions only when the distinct tags exceed the purge limit', () => {
+    const paths = Array.from({ length: 99 }, (_, index) => `discussion/${index}`)
+    const selective = getCommentMutationWorkersCachePurgeOptions([...paths, paths[0]!])
+    expect(selective.tags).toHaveLength(100)
+    expect(selective.tags).not.toContain(ALL_DISCUSSIONS_TAG)
+    const broad = getCommentMutationWorkersCachePurgeOptions([...paths, 'other'])
+    expect(broad).toEqual({ tags: [ALL_DISCUSSIONS_TAG, ...getRecentCommentsWorkersCacheTags()] })
+    expect(getCommentListWorkersCacheTags('other')).toContain(ALL_DISCUSSIONS_TAG)
   })
 
   test('purges through the cloudflare:workers module when no request event is available', async () => {

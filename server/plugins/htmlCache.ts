@@ -1,3 +1,4 @@
+import { getRequestURL } from 'h3'
 import { defineNitroPlugin, useRuntimeConfig } from 'nitropack/runtime'
 import { CDN_CACHE_TTL } from '~/server/utils/cacheHeaders'
 import { applyAnonymousHtmlCacheHeaders, isAnonymousHtmlCacheCandidate } from '~/server/utils/htmlCache'
@@ -25,7 +26,8 @@ export default defineNitroPlugin((nitroApp) => {
     applyAnonymousHtmlCacheHeaders(response.headers, {
       statusCode: response.statusCode,
       hasSetCookie: event.node.res.hasHeader('set-cookie'),
-      tags: event.context.htmlCacheTags ?? []
+      tags: event.context.htmlCacheTags ?? [],
+      updatedAt: getRequestURL(event).search ? undefined : event.context.htmlPageUpdatedAt
     })
   })
 })

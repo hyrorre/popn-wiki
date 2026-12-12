@@ -6,6 +6,7 @@ import SafeMarkdown from '../../components/SafeMarkdown.vue'
 import ProseA from '../../components/mdc/ProseA.vue'
 import { parseSafeMarkdown } from '../../server/utils/markdown'
 import { sanitizeUnknownMdcDocument } from '../../utils/markdown-security'
+import { wikiProse } from '../../utils/wikiProse'
 import { mixedMarkdown, nestedMarkdown } from '../fixtures/markdown-combinations'
 
 const components = {
@@ -26,7 +27,10 @@ async function render(value: string, mode: 'preview' | 'stored') {
   // Reading and sanitizing an already sanitized cache must not erode the document.
   expect(document.body).toEqual(ast.body)
   expect(sanitizeUnknownMdcDocument(JSON.parse(JSON.stringify(document)))?.body).toEqual(document.body)
-  return mountSuspended(MDCRenderer, { props: { body: document.body, data: document.data, components }, global })
+  return mountSuspended(MDCRenderer, {
+    props: { body: document.body, data: document.data, components: { ...components, ...wikiProse } },
+    global
+  })
 }
 
 function expectMixedTable(wrapper: VueWrapper) {

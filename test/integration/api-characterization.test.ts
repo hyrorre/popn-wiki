@@ -8,7 +8,7 @@ import { createClient, type Client } from '@libsql/client'
 import { afterAll, beforeAll, describe, expect, inject, test } from 'vitest'
 import { fetch, setup } from '@nuxt/test-utils/e2e'
 import type { MDCElement, MDCNode } from '@nuxtjs/mdc'
-import { HTML_CACHE_TAG, getHtmlPageCacheTag } from '../../shared/cacheTags'
+import { ALL_DISCUSSIONS_TAG, HTML_CACHE_TAG, getDiscussionCacheTag, getHtmlPageCacheTag } from '../../shared/cacheTags'
 import {
   MARKDOWN_RENDER_VERSION,
   MARKDOWN_TABLE_LAYOUT_VERSION,
@@ -2656,6 +2656,61 @@ describe('API characterization', async () => {
       expect(html).not.toContain('最近の編集はありません。')
       // キャッシュする HTML にはログイン中の表示を含めない。
       expect(html).toContain('ログイン')
+    })
+
+    test('only stable public pages without discussions or query strings get a longer TTL', async () => {
+      const stable = 'characterization/html-stable'
+      const discussion = 'characterization/html-discussion'
+      for (const [pagePath, body] of [
+        [stable, '# Stable article'],
+        [discussion, '---\ndiscussion: true\n---\n\n# Empty discussion']
+      ] as const) {
+        const { response } = await requestJson<PageResponse>('/api/page', {
+          method: 'PUT',
+          headers: withSession('editor'),
+          body: { path: pagePath, body, baseRevision: 0 }
+        })
+        expect(response.status).toBe(200)
+        await database.execute({
+          sql: 'UPDATE pages SET updated_at = ? WHERE path = ?',
+          args: [new Date(Date.now() - 31 * 86400_000).toISOString(), pagePath]
+        })
+      }
+
+      const article = await fetch(`/${stable}`)
+      expect(await article.text()).toContain('Stable article')
+      expect(article.headers.get('cache-control')).toBe('no-store')
+      expect(article.headers.get('cloudflare-cdn-cache-control')).toBe('public, max-age=259200')
+      expect(article.headers.get('cdn-cache-control')).toBe('public, max-age=259200')
+      const tags = article.headers.get('cache-tag')?.split(',')
+      expect(tags).toEqual(expect.arrayContaining([getHtmlPageCacheTag(stable), getHtmlPageCacheTag('sidebar')]))
+      expect(tags).not.toContain(ALL_DISCUSSIONS_TAG)
+
+      const query = await fetch(`/${stable}?view=custom`)
+      expect(query.headers.get('cloudflare-cdn-cache-control')).toBe('public, max-age=86400')
+      const signedIn = await fetch(`/${stable}`, { headers: withSession('editor') })
+      expect(signedIn.headers.get('cloudflare-cdn-cache-control')).toBe('no-store')
+      expect(signedIn.headers.get('cache-tag')).toBeNull()
+
+      // 最初の投稿でも、空の一覧を含む HTML とコメント一覧 API の両方が失効する。
+      const thread = await fetch(`/${discussion}`)
+      expect(thread.headers.get('cloudflare-cdn-cache-control')).toBe('public, max-age=86400')
+      const list = await fetch(`/api/comment?path=${encodeURIComponent(discussion)}`)
+      for (const response of [thread, list]) {
+        expect(response.headers.get('cache-tag')?.split(',')).toEqual(
+          expect.arrayContaining([ALL_DISCUSSIONS_TAG, getDiscussionCacheTag(discussion)])
+        )
+      }
+
+      const edit = await requestJson<PageResponse>('/api/page', {
+        method: 'PUT',
+        headers: withSession('editor'),
+        body: { path: stable, body: '# Updated article', baseRevision: 1 }
+      })
+      expect(edit.response.status).toBe(200)
+      const updated = await fetch(`/${stable}`)
+      expect(await updated.text()).toContain('Updated article')
+      expect(updated.headers.get('cloudflare-cdn-cache-control')).toBe('public, max-age=86400')
     })
 
     test('missing pages are cached under their own tag so creating the page purges them', async () => {

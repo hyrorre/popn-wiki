@@ -256,22 +256,24 @@ export function sanitizeMdcRoot(root: MDCRoot, metadata?: Record<string, unknown
 }
 
 function sanitizeMdcChildren(children: MDCNode[], data: Record<string, unknown>): MDCNode[] {
-  return children.flatMap((child) => {
+  const result: MDCNode[] = []
+  for (const child of children) {
     if (child.type !== 'element') {
-      return [child]
+      result.push(child)
+      continue
     }
 
     const tag = child.tag.toLowerCase()
     if (tag === 'binding') {
-      return [{ type: 'text', value: resolveTextBinding(child.props, data) }]
+      result.push({ type: 'text', value: resolveTextBinding(child.props, data) })
+      continue
     }
-    if (DROP_WITH_CONTENT_TAGS.has(tag)) {
-      return []
-    }
+    if (DROP_WITH_CONTENT_TAGS.has(tag)) continue
 
     const sanitizedChildren = sanitizeMdcChildren(Array.isArray(child.children) ? child.children : [], data)
     if (!isSafeTag(tag)) {
-      return sanitizedChildren
+      for (const nested of sanitizedChildren) result.push(nested)
+      continue
     }
 
     const sanitized: MDCElement = {
@@ -280,8 +282,9 @@ function sanitizeMdcChildren(children: MDCNode[], data: Record<string, unknown>)
       props: sanitizeProperties(tag, child.props),
       children: sanitizedChildren
     }
-    return [sanitized]
-  })
+    result.push(sanitized)
+  }
+  return result
 }
 
 function resolveTextBinding(properties: Record<string, unknown> | undefined, data: Record<string, unknown>) {

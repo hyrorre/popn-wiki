@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { createEvent } from 'h3'
 import type { IncomingMessage as NodeIncomingMessage, ServerResponse as NodeServerResponse } from 'node:http'
 import { IncomingMessage, ServerResponse } from 'node-mock-http'
-import { HTML_CACHE_TAG, getHtmlPageCacheTag } from '../shared/cacheTags'
+import { ALL_DISCUSSIONS_TAG, HTML_CACHE_TAG, getDiscussionCacheTag, getHtmlPageCacheTag } from '../shared/cacheTags'
 import { isPrivateHtmlPath } from '../shared/htmlRoutes'
 import { applyAnonymousHtmlCacheHeaders, isAnonymousHtmlCacheCandidate } from '../server/utils/htmlCache'
 import { getCommentMutationWorkersCacheTags, getPageMutationWorkersCacheTags } from '../server/utils/workersCache'
@@ -108,6 +108,23 @@ describe('anonymous HTML cache', () => {
     })
   })
 
+  test('extends the TTL only after 30 days with the sidebar tag and no discussion', () => {
+    const page = getHtmlPageCacheTag('genre/popn')
+    const tags = [page, getHtmlPageCacheTag('sidebar')]
+    const daysAgo = (days: number) => new Date(Date.now() - days * 86400_000).toISOString()
+    function cacheControl(updatedAt: string, dependencies = tags) {
+      const headers: Record<string, string> = { 'content-type': 'text/html' }
+      applyAnonymousHtmlCacheHeaders(headers, { statusCode: 200, hasSetCookie: false, tags: dependencies, updatedAt })
+      return headers['cloudflare-cdn-cache-control']
+    }
+
+    expect(cacheControl(daysAgo(30))).toBe('public, max-age=259200')
+    expect(cacheControl(daysAgo(29))).toBe('public, max-age=86400')
+    expect(cacheControl('invalid')).toBe('public, max-age=86400')
+    expect(cacheControl(daysAgo(31), [page])).toBe('public, max-age=86400')
+    expect(cacheControl(daysAgo(31), [...tags, ALL_DISCUSSIONS_TAG])).toBe('public, max-age=86400')
+  })
+
   test('does not cache errors, responses that set cookies, or non-HTML responses', () => {
     const html = () => ({ 'content-type': 'text/html', 'cloudflare-cdn-cache-control': 'no-store' })
 
@@ -134,7 +151,11 @@ describe('anonymous HTML cache', () => {
     const pageTag = getHtmlPageCacheTag('genre/popn')
 
     expect(getPageMutationWorkersCacheTags('genre/popn')).toContain(pageTag)
-    expect(getCommentMutationWorkersCacheTags('genre/popn')).toContain(pageTag)
+    const commentTags = getCommentMutationWorkersCacheTags('genre/popn')
+    expect(commentTags).toContain(getDiscussionCacheTag('genre/popn'))
+    expect(commentTags).not.toContain(getDiscussionCacheTag('other'))
+    expect(commentTags).not.toContain(pageTag)
+    expect(getCommentMutationWorkersCacheTags('sidebar')).not.toContain(getHtmlPageCacheTag('sidebar'))
     // サイドバーは全ページの HTML に含まれ、全ページが sidebar のタグを持つ。
     expect(getPageMutationWorkersCacheTags('sidebar')).toContain(getHtmlPageCacheTag('sidebar'))
   })

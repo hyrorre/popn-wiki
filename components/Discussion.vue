@@ -99,11 +99,15 @@ const refreshCommentsAfterMutation = async () => {
   }
 }
 
-const comments = computed(() => [
-  ...new Map(
-    [...(commentData.value?.comments ?? []), ...additionalComments.value].map((comment) => [comment.id, comment])
-  ).values()
-])
+const comments = computed(() => {
+  const initial = commentData.value?.comments ?? []
+  if (additionalComments.value.length === 0) return initial
+
+  // 続きの取得時だけ境界の返信を重複排除する。
+  const byId = new Map(initial.map((comment) => [comment.id, comment]))
+  for (const comment of additionalComments.value) byId.set(comment.id, comment)
+  return [...byId.values()]
+})
 const totalRoots = computed(() => commentData.value?.total || 0)
 const maxPage = computed(() => Math.ceil(totalRoots.value / itemsPerPage))
 

@@ -9,6 +9,7 @@ export const CDN_CACHE_TTL = {
   sitemap: 60 * 60 * 24,
   // 未ログイン向けの wiki ページ HTML。更新時はタグで purge する。
   html: 60 * 60 * 24,
+  stableHtml: 60 * 60 * 24 * 3,
   legacyRedirect: 60 * 60 * 24
 } as const
 

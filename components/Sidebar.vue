@@ -1,13 +1,15 @@
 <script setup lang="ts">
+import { wikiProse } from '~/utils/wikiProse'
 import { sanitizeUnknownMdcDocument } from '~/utils/markdown-security'
 
 const { items } = useNavigation()
 
 const { data: page } = await useFetch('/api/page', {
-  query: { path: 'sidebar' }
+  query: { path: 'sidebar' },
+  pick: ['body', 'bodyAst']
 })
 // サイドバーは全ページの HTML に含まれるため、sidebar ページの更新時はそれらのキャッシュも purge する。
-useHtmlCacheTags(['sidebar'])
+useHtmlCacheTags('sidebar')
 
 // AST をパースして保持（API からは JSON 文字列で届く）
 const mdcAst = computed(() => {
@@ -35,7 +37,7 @@ const mdcAst = computed(() => {
     </div>
 
     <template v-if="page">
-      <MDCRenderer v-if="mdcAst" :body="mdcAst.body" :data="mdcAst.data" class="content" />
+      <MDCRenderer v-if="mdcAst" :components="wikiProse" :body="mdcAst.body" :data="mdcAst.data" class="content" />
       <SafeMarkdown v-else :value="page.body" class="content" />
     </template>
   </aside>

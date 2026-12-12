@@ -1,5 +1,5 @@
 import { setResponseHeader, type H3Event } from 'h3'
-import { HTML_CACHE_TAG, getHtmlPageCacheTag, getPathTagKey } from '~/shared/cacheTags'
+import { ALL_DISCUSSIONS_TAG, getDiscussionCacheTag, getHtmlPageCacheTag, getPathTagKey } from '~/shared/cacheTags'
 
 type WorkersCachePurgeOptions =
   | {
@@ -34,10 +34,10 @@ const API_PAGE_LATEST_TAG_PREFIX = 'popn-wiki:api:page:latest:'
 const API_PAGE_REVISION_TAG_PREFIX = 'popn-wiki:api:page:revision:'
 const API_SITEMAP_TAG = 'popn-wiki:api:sitemap'
 const API_RECENT_PAGES_TAG = 'popn-wiki:api:page:recent'
-const API_COMMENT_LIST_TAG_PREFIX = 'popn-wiki:api:comment:list:'
 const API_RECENT_COMMENTS_TAG = 'popn-wiki:api:comment:recent'
 const PAGE_MUTATION_PATH_PREFIXES = ['/api/page', '/api/sitemap', '/api/comment/recent', '/sitemap.xml']
-const COMMENT_MUTATION_PATH_PREFIXES = ['/api/comment']
+// Workers Cache の purge は 1 回 100 件まで。最近のコメント用に 1 件残す。
+const MAX_DISCUSSION_PURGE_TAGS = 99
 
 export function setWorkersCacheTags(event: H3Event, tags: string[]) {
   const normalizedTags = normalizeWorkersCacheTags(tags)
@@ -121,23 +121,25 @@ export function getRecentPagesWorkersCacheTags() {
 }
 
 export function getCommentListWorkersCacheTags(path: string) {
-  return [`${API_COMMENT_LIST_TAG_PREFIX}${getPathTagKey(path)}`]
+  return [ALL_DISCUSSIONS_TAG, getDiscussionCacheTag(path)]
 }
 
 export function getRecentCommentsWorkersCacheTags() {
   return [API_RECENT_COMMENTS_TAG]
 }
 
-export function getCommentMutationWorkersCacheTags(path: string) {
-  return [`${API_COMMENT_LIST_TAG_PREFIX}${getPathTagKey(path)}`, getHtmlPageCacheTag(path), API_RECENT_COMMENTS_TAG]
+export function getCommentMutationWorkersCacheTags(paths: string | string[]) {
+  const tags = new Set<string>()
+  for (const path of typeof paths === 'string' ? [paths] : paths) {
+    tags.add(getDiscussionCacheTag(path))
+    if (tags.size > MAX_DISCUSSION_PURGE_TAGS) return [ALL_DISCUSSIONS_TAG, API_RECENT_COMMENTS_TAG]
+  }
+  return [...tags, API_RECENT_COMMENTS_TAG]
 }
 
 export function getCommentMutationWorkersCachePurgeOptions(paths: string | string[]) {
-  return {
-    // 投稿者名の変更などで複数ページに及ぶ場合は、ページごとのタグを列挙せず全 HTML をまとめて purge する。
-    tags: Array.isArray(paths) ? [HTML_CACHE_TAG] : getCommentMutationWorkersCacheTags(paths),
-    pathPrefixes: COMMENT_MUTATION_PATH_PREFIXES
-  }
+  // pathPrefixes と tags は OR 条件。/api/comment 全体を指定すると無関係なページの一覧も消える。
+  return { tags: getCommentMutationWorkersCacheTags(paths) }
 }
 
 function getLatestPageWorkersCacheTag(path: string) {

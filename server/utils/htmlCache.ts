@@ -1,5 +1,5 @@
 import { getCookie, getRequestHeader, getRequestURL, type H3Event } from 'h3'
-import { HTML_CACHE_TAG } from '~/shared/cacheTags'
+import { ALL_DISCUSSIONS_TAG, HTML_CACHE_TAG, getHtmlPageCacheTag } from '~/shared/cacheTags'
 import { CDN_CACHE_TTL } from '~/server/utils/cacheHeaders'
 import { normalizeWorkersCacheTags } from '~/server/utils/workersCache'
 import { isPrivateHtmlPath } from '~/shared/htmlRoutes'
@@ -28,7 +28,7 @@ export function isAnonymousHtmlCacheCandidate(event: H3Event, sessionCookieName:
  */
 export function applyAnonymousHtmlCacheHeaders(
   headers: ResponseHeaderRecord,
-  response: { statusCode?: number; hasSetCookie: boolean; tags: readonly string[] }
+  response: { statusCode?: number; hasSetCookie: boolean; tags: readonly string[]; updatedAt?: string }
 ) {
   if ((response.statusCode ?? 200) !== 200 || response.hasSetCookie || getHeader(headers, 'set-cookie') !== undefined) {
     return false
@@ -38,7 +38,13 @@ export function applyAnonymousHtmlCacheHeaders(
     return false
   }
 
-  const cdnCacheControl = `public, max-age=${CDN_CACHE_TTL.html}`
+  // 30 日以上編集のない通常ページだけ、更新時にサイドバーごと失効できる場合に限り 72 時間保存する。
+  const stable =
+    response.updatedAt &&
+    Date.now() - Date.parse(response.updatedAt) >= 30 * 86400_000 &&
+    response.tags.includes(getHtmlPageCacheTag('sidebar')) &&
+    !response.tags.includes(ALL_DISCUSSIONS_TAG)
+  const cdnCacheControl = `public, max-age=${stable ? CDN_CACHE_TTL.stableHtml : CDN_CACHE_TTL.html}`
   setHeader(headers, 'cache-control', 'no-store')
   setHeader(headers, 'cloudflare-cdn-cache-control', cdnCacheControl)
   setHeader(headers, 'cdn-cache-control', cdnCacheControl)

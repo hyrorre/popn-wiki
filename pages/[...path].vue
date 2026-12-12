@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { wikiProse } from '~/utils/wikiProse'
 import type { Page } from '~/shared/types'
 import { usePendingPage } from '~/composables/usePendingPage'
 import { selectNewestPage } from '~/utils/pageFreshness'
@@ -20,8 +21,6 @@ const path = computed(() => {
 const { data: fetchedPage, error: fetchError } = await useFetch<Page>('/api/page', {
   query: { path }
 })
-// 未ログイン向けにキャッシュした HTML を、このページの更新・コメント時に purge できるようにする。
-useHtmlCacheTags([path.value])
 
 const page = computed(() => selectNewestPage(path.value, fetchedPage.value, pendingPage.value))
 
@@ -51,7 +50,7 @@ const storedDocument = computed<unknown>(() => {
 })
 
 const mdcAst = computed(() => sanitizeUnknownMdcDocument(storedDocument.value))
-const pageMetadata = computed(() => sanitizeUnknownMdcMetadata(storedDocument.value))
+const pageMetadata = computed(() => mdcAst.value?.data ?? sanitizeUnknownMdcMetadata(storedDocument.value))
 
 watchEffect(() => {
   setCanEdit(isSignedInForUi.value)
@@ -64,6 +63,12 @@ watchEffect(() => {
 
 const hasDiscussion = computed(() => {
   return pageMetadata.value?.discussion === true
+})
+
+// 未作成・削除済み・旧形式のページは本文更新タグを残し、保存期間は延長しない。
+useHtmlCacheTags(path.value, {
+  discussion: hasDiscussion.value,
+  updatedAt: !isDeleted.value && mdcAst.value ? page.value?.updatedAt : undefined
 })
 
 const discussionTitle = computed(() => {
@@ -125,7 +130,7 @@ useSeoMeta({
       <!-- 通常のページ表示 -->
       <template v-else-if="page">
         <!-- キャッシュされた AST があれば MDCRenderer を使用し、なければ MDC Components を使用（案Aのフォールバック） -->
-        <MDCRenderer v-if="mdcAst" :body="mdcAst.body" :data="mdcAst.data" class="content" />
+        <MDCRenderer v-if="mdcAst" :components="wikiProse" :body="mdcAst.body" :data="mdcAst.data" class="content" />
         <SafeMarkdown v-else :value="page.body" class="content" />
 
         <!-- ディスカッション機能 -->
