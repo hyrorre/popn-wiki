@@ -1,8 +1,21 @@
 import { describe, expect, test } from 'vitest'
 import { mountSuspended, registerEndpoint } from '@nuxt/test-utils/runtime'
 import { parseMarkdown } from '@nuxtjs/mdc/runtime'
+import { useRouter } from '#imports'
 import WikiPage from '../../pages/[...path].vue'
 import { sanitizeUnknownMdcMetadata } from '../../utils/markdown-security'
+
+describe('wiki link navigation', () => {
+  test('removes only the legacy query and keeps the fragment on client navigation', async () => {
+    const router = useRouter()
+    await router.push('/genre/popn?idx=wiki#comment-42')
+    expect(router.currentRoute.value.fullPath).toBe('/genre/popn#comment-42')
+    await router.push('/genre/popn?do=media&ns=wiki')
+    expect(router.currentRoute.value.fullPath).toBe('/genre/popn')
+    await router.push('/genre/popn?player')
+    expect(router.currentRoute.value.fullPath).toBe('/genre/popn?player')
+  })
+})
 
 describe('stored page metadata', () => {
   test('keeps discussion and metadata when an old table AST requires fresh rendering', async () => {

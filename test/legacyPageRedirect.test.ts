@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { legacyPageRedirectPath } from '../utils/legacyPageRedirect'
+import { legacyPageRedirectPath, resolveLegacyRoute } from '../utils/legacyPageRedirect'
 
 const encode = (path: string) => path.split('/').map(encodeURIComponent).join('/')
 
@@ -56,5 +56,77 @@ describe('legacy page redirects', () => {
 
   test('keeps a malformed escape as a literal percent sign', () => {
     expect(legacyPageRedirectPath(`${encode('/難易度表')}/lv48/100%`)).toBe(`${encode('/難易度表')}/100%25`)
+  })
+})
+
+describe('legacy wiki request routing', () => {
+  test('strips only index and media manager queries, in any field order', () => {
+    for (const search of [
+      '?idx=genre%3Apopn',
+      '?do=media',
+      '?image=a%26b&do=media&tab_details=view&ns=&tab_files=files'
+    ]) {
+      expect(resolveLegacyRoute('/', search)).toEqual({ kind: 'page', target: '/' })
+      const path = encode('/その他/曲#1?100%')
+      expect(resolveLegacyRoute(path, search, 'HEAD')).toEqual({ kind: 'page', target: path })
+      expect(resolveLegacyRoute(path, '')).toBeNull()
+    }
+  })
+
+  test('preserves ID generator links, search, unknown keys and ambiguous parameters', () => {
+    for (const search of [
+      '?プレーヤー',
+      '?do%3Dmedia',
+      '?idx',
+      '?idx=',
+      '?idx=a&idx=b',
+      '?q=test&idx=a',
+      '?rev=123',
+      '?do=edit',
+      '?do=media&do=media',
+      '?do=media&ns=x&ns=y',
+      '?do=media&idx=x',
+      '?do=media&token=x',
+      '?tab_files=files&image=a'
+    ]) {
+      expect(resolveLegacyRoute('/wiki', search)).toBeNull()
+    }
+  })
+
+  test('leaves application routes, non-read methods and unsafe paths alone', () => {
+    for (const path of [
+      '/search',
+      '/%73earch',
+      '/EDIT/page',
+      '/reset',
+      '/api/page',
+      '/_nuxt/file.js',
+      '/sitemap.xml',
+      '//example.com',
+      '/%2Fexample.com',
+      '/%5Cexample.com',
+      '/..//example.com',
+      'https://example.com'
+    ]) {
+      expect(resolveLegacyRoute(path, '?idx=wiki')).toBeNull()
+    }
+    for (const method of ['POST', 'PUT', 'DELETE', 'OPTIONS']) {
+      for (const path of ['/wiki', '/sitemap.txt', '/feed.php']) {
+        expect(resolveLegacyRoute(path, '?do=media', method)).toBeNull()
+      }
+    }
+  })
+
+  test('keeps old page and image mappings ahead of query handling', () => {
+    expect(resolveLegacyRoute('/start', '?idx=wiki')).toEqual({ kind: 'page', target: '/' })
+    expect(resolveLegacyRoute('/score/start/icon.png', '?do=media')).toEqual({
+      kind: 'file',
+      target: '/api/image/icon.png?do=media'
+    })
+    expect(resolveLegacyRoute('/sitemap.html', '')).toEqual({ kind: 'file', target: '/sitemap.xml' })
+    expect(resolveLegacyRoute('/feed.php', '', 'HEAD')).toEqual({ kind: 'gone' })
+    for (const path of ['/feed.php/', '/sitemap.xml', '/other/feed.php', '/lib/exe/other.php']) {
+      expect(resolveLegacyRoute(path, '')).toBeNull()
+    }
   })
 })

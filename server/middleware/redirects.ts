@@ -1,17 +1,19 @@
 import { CDN_CACHE_TTL, setPublicCdnCacheHeaders } from '~/server/utils/cacheHeaders'
-import { legacyImageRedirectPath } from '~/utils/legacyImage'
-import { legacyPageRedirectPath } from '~/utils/legacyPageRedirect'
+import { resolveLegacyRoute } from '~/utils/legacyPageRedirect'
 
 export default defineEventHandler((event) => {
   const { pathname, search } = getRequestURL(event)
+  const route = resolveLegacyRoute(pathname, search, event.method)
+  if (!route) return
 
-  // 旧画像URLを、ファイル名とクエリを保持して画像APIへ転送する。
-  // 旧ページURL（/start など）は Nuxt の SSR を起動せずにここで転送する。
-  const target = legacyImageRedirectPath(pathname, search) ?? legacyPageRedirectPath(pathname)
-  if (target) {
-    // 恒久的な転送なので Workers Cache に保存し、Worker の起動自体を減らす。
-    // ブラウザには保存させない。誤った転送を出しても、デプロイで Workers Cache ごと入れ替えれば直せるようにする。
-    setPublicCdnCacheHeaders(event, CDN_CACHE_TTL.legacyRedirect, { browser: 'no-store' })
-    return sendRedirect(event, target, 301)
+  // 廃止済みのスクリプトを未作成の Wiki ページとして SSR しない。
+  if (route.kind === 'gone') {
+    setResponseStatus(event, 410, 'Gone')
+    setResponseHeader(event, 'Content-Type', 'text/plain; charset=utf-8')
+    return 'Gone'
   }
+
+  // 転送は Workers Cache にだけ保存し、ブラウザには残さない。
+  setPublicCdnCacheHeaders(event, CDN_CACHE_TTL.legacyRedirect)
+  return sendRedirect(event, route.target, 301)
 })

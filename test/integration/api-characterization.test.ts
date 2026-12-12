@@ -2781,6 +2781,62 @@ describe('API characterization', async () => {
       }
     })
 
+    test('old wiki query variants redirect to the same cacheable page before SSR', async () => {
+      const encoded = '/' + encodeURIComponent('曲名#?%')
+      for (const [from, to] of [
+        ['/?idx=wiki', '/'],
+        [`/${path}?do=media&ns=wiki&tab_files=files&tab_details=view&image=logo.png`, `/${path}`],
+        [`${encoded}?idx=wiki`, encoded]
+      ] as const) {
+        const response = await fetch(from, { redirect: 'manual' })
+        expect(response.status).toBe(301)
+        expect(response.headers.get('location')).toBe(to)
+        expect(response.headers.get('cache-control')).toBe('no-store')
+        expect(response.headers.get('cloudflare-cdn-cache-control')).toBe('public, max-age=86400')
+        expect(response.headers.get('cache-tag')).toBeNull()
+        expect(response.headers.get('set-cookie')).toBeNull()
+      }
+
+      const head = await fetch(`/${path}?idx=test`, { method: 'HEAD', redirect: 'manual' })
+      expect(head.status).toBe(301)
+      expect(head.headers.get('location')).toBe(`/${path}`)
+      const page = await fetch(`/${path}?idx=wiki`)
+      expect(page.status).toBe(200)
+      expect(await page.text()).toContain('HTML cache title')
+    })
+
+    test('keeps named, mixed and application queries on their original routes', async () => {
+      for (const url of [
+        `/${path}?player`,
+        `/${path}?idx=wiki&q=popn`,
+        `/${path}?do=media&unknown=1`,
+        '/search?idx=wiki',
+        '/api/_auth/session?do=media'
+      ]) {
+        const response = await fetch(url, { redirect: 'manual' })
+        expect(response.headers.get('location')).toBeNull()
+        expect(response.status).toBe(200)
+      }
+    })
+
+    test('maps old sitemaps to XML and returns a small 410 only for retired scripts', async () => {
+      for (const url of ['/sitemap.html', '/sitemap.txt?idx=wiki']) {
+        const response = await fetch(url, { redirect: 'manual' })
+        expect(response.status).toBe(301)
+        expect(response.headers.get('location')).toBe('/sitemap.xml')
+      }
+      for (const url of ['/feed.php', '/lib/exe/taskrunner.php?do=media']) {
+        const response = await fetch(url, { redirect: 'manual' })
+        expect(response.status).toBe(410)
+        expect(response.headers.get('content-type')).toContain('text/plain')
+        expect(response.headers.get('cloudflare-cdn-cache-control')).toBe('no-store')
+        expect(await response.text()).toBe('Gone')
+      }
+      const other = await fetch('/characterization/feed.php')
+      expect(other.status).toBe(200)
+      expect(await other.text()).toContain('このページはまだ存在しません')
+    })
+
     test('legacy page URLs redirect before SSR and only the shared cache stores the redirect', async () => {
       const difficulty = `/${encodeURIComponent('難易度表')}`
       const comments = `/${encodeURIComponent('その他')}/comment`

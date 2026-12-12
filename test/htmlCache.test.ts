@@ -3,11 +3,8 @@ import { createEvent } from 'h3'
 import type { IncomingMessage as NodeIncomingMessage, ServerResponse as NodeServerResponse } from 'node:http'
 import { IncomingMessage, ServerResponse } from 'node-mock-http'
 import { HTML_CACHE_TAG, getHtmlPageCacheTag } from '../shared/cacheTags'
-import {
-  applyAnonymousHtmlCacheHeaders,
-  isAnonymousHtmlCacheCandidate,
-  isPrivateHtmlPath
-} from '../server/utils/htmlCache'
+import { isPrivateHtmlPath } from '../shared/htmlRoutes'
+import { applyAnonymousHtmlCacheHeaders, isAnonymousHtmlCacheCandidate } from '../server/utils/htmlCache'
 import { getCommentMutationWorkersCacheTags, getPageMutationWorkersCacheTags } from '../server/utils/workersCache'
 
 function createTestEvent(url: string, options: { method?: string; headers?: Record<string, string> } = {}) {

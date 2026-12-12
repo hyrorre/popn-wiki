@@ -2,45 +2,9 @@ import { getCookie, getRequestHeader, getRequestURL, type H3Event } from 'h3'
 import { HTML_CACHE_TAG } from '~/shared/cacheTags'
 import { CDN_CACHE_TTL } from '~/server/utils/cacheHeaders'
 import { normalizeWorkersCacheTags } from '~/server/utils/workersCache'
-
-// 閲覧者やクエリで内容が変わる、または個人の情報を含むアプリのルート。HTML は共有キャッシュに載せない。
-const PRIVATE_PAGE_PREFIXES = [
-  '/admin',
-  '/edit',
-  '/forgot',
-  '/profile',
-  '/reply',
-  '/reset',
-  '/search',
-  '/signin',
-  '/signup',
-  '/verify'
-]
+import { isPrivateHtmlPath } from '~/shared/htmlRoutes'
 
 type ResponseHeaderRecord = Record<string, string | number | string[] | undefined>
-
-export function isPrivateHtmlPath(pathname: string) {
-  const normalized = normalizePathnameForPrivateCheck(pathname)
-  if (normalized === '/api' || normalized.startsWith('/api/') || normalized.startsWith('/_')) {
-    return true
-  }
-
-  return PRIVATE_PAGE_PREFIXES.some((prefix) => normalized === prefix || normalized.startsWith(`${prefix}/`))
-}
-
-function normalizePathnameForPrivateCheck(pathname: string) {
-  return pathname
-    .split('/')
-    .map((segment) => {
-      try {
-        return decodeURIComponent(segment)
-      } catch {
-        return segment
-      }
-    })
-    .join('/')
-    .toLowerCase()
-}
 
 /**
  * 未ログインの閲覧で、HTML を Workers Cache に載せてよいリクエストか。

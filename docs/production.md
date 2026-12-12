@@ -52,3 +52,19 @@ bunx wrangler d1 migrations list DB --remote
   ログイン状態はブラウザで `/api/_auth/session` から取得します。そのため、一瞬だけ未ログインの表示が出ることがあります。
 - HTMLのキャッシュとタグによる purge は Workers Cache を使う前提です（`server/utils/cfCachePurge.ts` の Zone CDN プレフィックス purge は API パスのみが対象）。
   Cloudflare の Zone 側 Cache Rules（および Page Rules）が HTML パスをキャッシュ対象にしていないことを確認してください。
+
+## 旧 Wiki URL の処理
+
+旧 DokuWiki の索引（値がある `idx` 単独）とメディア管理画面（`do=media` および任意の
+`ns`、`tab_files`、`tab_details`、`image`）は、同じページのクエリなし URL に SSR 前に転送します。
+これにより、異なるクエリごとに同じ HTML を生成する処理を省きます。未知のキーや重複キーが
+ある場合、ID 生成の `?名前`、認証・検索・編集・API などのルートはこの処理の対象外です。
+既存の画像転送はクエリを保持します。
+
+旧サイトマップ `/sitemap.txt` と `/sitemap.html` は `/sitemap.xml` に転送し、廃止済みの
+`/feed.php`、`/lib/exe/taskrunner.php` は 410 を返します。これらの新しい処理は GET と HEAD に限ります。
+転送は 301 で、Workers Cache に 24 時間保存し、ブラウザには保存させません。
+
+デプロイ後は、Workers Logs で上記の旧クエリの応答コードと CPU 時間を確認します。
+デプロイ直後のキャッシュ再構築期間を除き、同じ曜日でリクエスト数、Worker 全体の CPU 時間、
+転送先のアクセスを含む使用量、HTTP 5xx を比較します。DB マイグレーションと環境変数の追加は不要です。

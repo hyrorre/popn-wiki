@@ -1,26 +1,18 @@
 import { parseURL } from 'ufo'
-import { legacyImageRedirectPath } from '~/utils/legacyImage'
-import { legacyPageRedirectPath } from '~/utils/legacyPageRedirect'
+import { resolveLegacyRoute } from '~/utils/legacyPageRedirect'
 
-// 直接アクセスは server/middleware/redirects.ts が SSR 前に転送する。ここはクライアント内のリンク遷移用。
+// 直接アクセスは server/middleware/redirects.ts が SSR 前に処理する。
 export default defineNuxtRouteMiddleware((to) => {
-  const path = to.path
+  if (import.meta.server) return
 
-  const pagePath = legacyPageRedirectPath(path)
-  if (pagePath) {
-    return navigateTo(pagePath, { redirectCode: 301 })
+  const route = resolveLegacyRoute(to.path, parseURL(to.fullPath).search)
+  if (!route) return
+  if (route.kind === 'page') {
+    return navigateTo({ path: route.target, hash: to.hash })
   }
 
-  // /score/start/*.{png,jpg,gif,webp} or /_media/score/start/*.* -> /api/image/*
-  const imagePath = legacyImageRedirectPath(path, parseURL(to.fullPath).search)
-  if (imagePath) {
-    if (import.meta.server) {
-      return navigateTo(imagePath, { external: true, redirectCode: 301 })
-    }
-    // navigateTo(external) stops the app scope before leaving, which drops head styles such as
-    // nuxt-ui-colors. The browser's back/forward cache then restores that broken page, so leave
-    // the current page intact and let the browser load the image.
-    window.location.assign(imagePath)
-    return abortNavigation()
-  }
+  // 画像、サイトマップ、廃止済みスクリプトの応答はブラウザに任せる。
+  // navigateTo(external) は離脱前にスタイルを破棄し、履歴から復元した画面が崩れる。
+  window.location.assign(route.kind === 'gone' ? to.path : route.target)
+  return abortNavigation()
 })
