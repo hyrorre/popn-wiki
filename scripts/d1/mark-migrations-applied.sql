@@ -7,7 +7,7 @@
 -- 何度実行しても安全（INSERT OR IGNORE）。スキーマや既存データは変更しない。
 --
 --   bunx wrangler d1 execute popn-wiki-db --remote --file scripts/d1/mark-migrations-applied.sql
---   bunx wrangler d1 migrations list DB --remote   # 「No migrations to apply」になること
+--   bunx wrangler d1 migrations list DB --remote   # 0012 以前が残っていないこと
 CREATE TABLE IF NOT EXISTS "_hub_migrations"(
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   name       TEXT UNIQUE,

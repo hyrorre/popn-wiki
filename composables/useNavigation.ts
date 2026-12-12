@@ -17,8 +17,8 @@ export const useNavigation = (showButtons: boolean = true) => {
   }
 
   const items = computed((): NavigationMenuItem[][] => {
-    const isEditPage = route.path.startsWith('/edit')
-    const path = (typeof route.params.path === 'string' ? route.params.path : route.params.path?.join?.('/')) || ''
+    const isEditPage = /^\/edit(?:\/|$)/i.test(route.path)
+    const path = pagePathFromParams(route.params.path)
 
     const leftItems: NavigationMenuItem[] = [
       {
@@ -42,7 +42,7 @@ export const useNavigation = (showButtons: boolean = true) => {
       actionItems.push({
         label: isEditPage ? '閲覧に戻る' : revision.value ? '編集する' : '新規作成',
         icon: isEditPage ? 'i-lucide-eye' : revision.value ? 'i-lucide-square-pen' : 'i-lucide-plus',
-        to: (isEditPage ? `/${path}` : `/edit/${path}`).replace('//', '/')
+        to: isEditPage ? pageHref(path) : editPageHref(path)
       })
     }
     const displayUser = user.value ?? authHint.value

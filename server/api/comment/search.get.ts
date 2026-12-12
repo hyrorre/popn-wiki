@@ -3,6 +3,7 @@ import { and, desc, eq, isNull, sql } from 'drizzle-orm'
 import { commentsTable, usersTable } from '~/server/db/schema'
 import { searchQuerySchema } from '~/shared/zod'
 import { parseZodQuery } from '~/server/utils/validation'
+import { lowerSearchText } from '~/server/utils/searchTerms'
 
 type CommentSearchItem = {
   id: number
@@ -75,10 +76,8 @@ function buildCommentSearchWhere(terms: string[]) {
 }
 
 function buildTermCommentCondition(term: string) {
-  const pattern = `%${escapeLikePattern(term)}%`
-  const escape = '\\'
-
-  return sql`lower(${commentsTable.body}) LIKE ${pattern} ESCAPE ${escape}`
+  // D1 の LIKE パターン長制限を避け、% や _ も文字どおりに検索する。
+  return sql`instr(${lowerSearchText(commentsTable.body, [term])}, ${term}) > 0`
 }
 
 function splitTerms(query: string) {
@@ -87,10 +86,6 @@ function splitTerms(query: string) {
 
 function normalizeText(value: string) {
   return value.toLocaleLowerCase('ja-JP')
-}
-
-function escapeLikePattern(value: string) {
-  return value.replace(/[\\%_]/g, '\\$&')
 }
 
 function createSnippet(source: string, terms: string[]) {

@@ -51,6 +51,12 @@ export const pagesTable = sqliteTable(
   }
 )
 
+// id=1 の1行。cursor が NULL のときだけ検索に FTS を使用する。
+export const pageSearchStateTable = sqliteTable('page_search_fts_state', {
+  id: integer().primaryKey(),
+  cursor: text()
+})
+
 export const commentsTable = sqliteTable(
   'comments',
   {
@@ -82,6 +88,16 @@ export const commentsTable = sqliteTable(
         .where(sql`${table.deletedAt} IS NULL`)
     ]
   }
+)
+
+export const rateLimitsTable = sqliteTable(
+  'rate_limits',
+  {
+    key: text().primaryKey(),
+    count: integer().notNull(),
+    expiresAt: integer().notNull()
+  },
+  (table) => [index('rate_limits_expiry_idx').on(table.expiresAt)]
 )
 
 export const tokensTable = sqliteTable('tokens', {

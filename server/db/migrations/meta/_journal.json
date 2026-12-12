@@ -92,6 +92,27 @@
       "when": 1788828804470,
       "tag": "0012_optimize_comment_and_recent_reads",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1797102023341,
+      "tag": "0013_page_search_state",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1797102268512,
+      "tag": "0014_normalize_wiki_paths",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "6",
+      "when": 1797102693272,
+      "tag": "0015_fixed_rate_limits",
+      "breakpoints": true
     }
   ]
 }

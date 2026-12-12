@@ -2,8 +2,7 @@ import type { H3Event } from 'h3'
 import { eq } from 'drizzle-orm'
 import { db } from '@nuxthub/db'
 import { commentsTable } from '~/server/db/schema'
-import { invalidateRecentCommentsCache } from '~/server/utils/recentCommentsCache'
-import { purgeCommentMutationExternalCaches, runBestEffortCacheInvalidations } from '~/server/utils/mutationCache'
+import { invalidateCommentMutationCaches } from '~/server/utils/mutationCache'
 
 export async function getCommentPathsByUser(userId: number) {
   const rows = await db
@@ -22,11 +21,5 @@ export async function invalidateCommentAuthorCaches(event: H3Event, paths: strin
     return true
   }
 
-  return runBestEffortCacheInvalidations('CommentAuthorCache', [
-    { name: 'recent comments cache', run: () => invalidateRecentCommentsCache() },
-    {
-      name: 'external comment caches',
-      run: () => purgeCommentMutationExternalCaches(event, uniquePaths)
-    }
-  ])
+  return invalidateCommentMutationCaches(event, uniquePaths, 'author')
 }

@@ -1,4 +1,4 @@
-import { commentsTable, usersTable } from '../db/schema'
+import { commentsTable } from '../db/schema'
 import { eq, and, isNull } from 'drizzle-orm'
 import { db } from '@nuxthub/db'
 import { checkRateLimit } from '~/server/utils/rateLimit'
@@ -37,20 +37,10 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 404, message: 'Comment not found or not owned by user.' })
   }
 
-  const profile = await db
-    .select({
-      id: usersTable.id,
-      name: usersTable.name,
-      avatar: usersTable.avatar
-    })
-    .from(usersTable)
-    .where(eq(usersTable.id, user.id))
-    .get()
-
   await invalidateCommentMutationCaches(event, updated.path, 'update')
 
   return {
     ...updated,
-    profiles: profile
+    profiles: { id: user.id, name: user.name, avatar: user.avatar }
   }
 })

@@ -1,9 +1,38 @@
 import { describe, expect, test, vi } from 'vitest'
 import { createError, getQuery } from 'h3'
 import { mountSuspended, registerEndpoint } from '@nuxt/test-utils/runtime'
+import { useState } from '#imports'
+import ProfilePage from '../../pages/profile.vue'
 import ImageList from '../../components/mdc/ImageList.vue'
+import ImageUploader from '../../components/mdc/ImageUploader.vue'
 import RecentComments from '../../components/mdc/RecentComments.vue'
 import RecentEdits from '../../components/mdc/RecentEdits.vue'
+
+test('loads profile fields only after a signed-in user enters the profile page', async () => {
+  const session = useState('nuxt-session')
+  const previous = session.value
+  session.value = null
+  const user = { id: 1, name: 'Editor', email: 'user@example.com', avatar: '' }
+  const profile = vi.fn(() => user)
+  const unregister = registerEndpoint('/api/profile', { handler: profile })
+  const wrapper = await mountSuspended(ProfilePage, {
+    route: '/profile',
+    global: { stubs: { Header: true, Footer: true, ProfileEmail: true, ProfileDelete: true } }
+  })
+  try {
+    expect(wrapper.text()).toContain('ログインが必要です。')
+    expect(profile).not.toHaveBeenCalled()
+    session.value = { user }
+    await vi.waitFor(() => expect(wrapper.get('input').element.value).toBe('Editor'))
+    expect(profile).toHaveBeenCalledTimes(1)
+    session.value = null
+    await vi.waitFor(() => expect(wrapper.find('input').exists()).toBe(false))
+  } finally {
+    wrapper.unmount()
+    unregister()
+    session.value = previous
+  }
+})
 
 // 最近の編集・コメント・画像一覧は、キャッシュ済み HTML を古くしないよう SSR せず、ブラウザで取得する。
 describe('client-loaded widgets', () => {
@@ -63,6 +92,32 @@ describe('client-loaded widgets', () => {
       await vi.waitFor(() => expect(wrapper.text()).toContain('最近のコメントはありません。'))
       wrapper.unmount()
     } finally {
+      unregister()
+    }
+  })
+
+  test('ImageUploader copies a Markdown link rooted at the public image URL', async () => {
+    const filename = '譜面 #1?.png'
+    const unregister = registerEndpoint('/api/image', {
+      method: 'POST',
+      handler: () => ({ filename, url: filename })
+    })
+    const copied = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
+    const wrapper = await mountSuspended(ImageUploader, { route: '/nested/upload' })
+    try {
+      const input = wrapper.get('input[type="file"]')
+      Object.defineProperty(input.element, 'files', { value: [new File(['image'], filename, { type: 'image/png' })] })
+      await input.trigger('change')
+      const link = `![${filename}](/api/image/${encodeURIComponent(filename)})`
+      await vi.waitFor(() => expect(wrapper.get('code').text()).toBe(link))
+      await wrapper
+        .findAll('button')
+        .find((button) => button.text() === 'コピー')!
+        .trigger('click')
+      expect(copied).toHaveBeenCalledWith(link)
+    } finally {
+      wrapper.unmount()
+      copied.mockRestore()
       unregister()
     }
   })

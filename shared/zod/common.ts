@@ -75,6 +75,8 @@ export const wikiPathSchema = z
   .refine((value) => !hasControlCharacter(value), 'ページパスに制御文字は使用できません')
   .refine((value) => !value.includes('\\'), 'ページパスにバックスラッシュは使用できません')
   .refine((value) => !value.includes('//'), 'ページパスに連続したスラッシュは使用できません')
+  .transform((value) => (value === '/' ? value : value.replace(/^\//, '')))
+  .refine((value) => value === value.trimStart(), 'ページ名の先頭に空白は使用できません')
   .refine((value) => {
     if (value === '/') return true
     return !value.split('/').some((segment) => segment === '.' || segment === '..')

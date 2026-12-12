@@ -1,19 +1,25 @@
-// 閲覧者やクエリで内容が変わる、または個人の情報を含むアプリのルート。HTML は共有キャッシュに載せない。
-const PRIVATE_PAGE_PREFIXES = [
-  '/admin',
-  '/edit',
-  '/forgot',
-  '/profile',
-  '/reply',
-  '/reset',
-  '/search',
-  '/signin',
-  '/signup',
-  '/verify'
-]
+const PRIVATE_PAGES = ['/forgot', '/profile', '/reply', '/reset', '/search', '/signin', '/signup', '/verify']
+
+// HTML キャッシュでは配下のパスも保守的に除外する。Wiki のリンク検査とは範囲が異なる。
+const PRIVATE_PAGE_PREFIXES = ['/admin', '/edit', ...PRIVATE_PAGES]
+const APP_PAGES = new Set([
+  ...PRIVATE_PAGES,
+  '/privacy-policy',
+  '/admin/backfill-comment-ast',
+  '/admin/broken-links',
+  '/admin/rebuild-page-search-fts',
+  '/sitemap.xml',
+  '/sitemap.txt',
+  '/sitemap.html'
+])
+
+export function isAppPagePath(pathname: string) {
+  const path = normalizePathname(pathname).replace(/\/$/, '')
+  return APP_PAGES.has(path) || /^\/(?:api|edit)(?:\/|$)/.test(path)
+}
 
 export function isPrivateHtmlPath(pathname: string) {
-  const normalized = normalizePathnameForPrivateCheck(pathname)
+  const normalized = normalizePathname(pathname)
   if (normalized === '/api' || normalized.startsWith('/api/') || normalized.startsWith('/_')) {
     return true
   }
@@ -21,7 +27,7 @@ export function isPrivateHtmlPath(pathname: string) {
   return PRIVATE_PAGE_PREFIXES.some((prefix) => normalized === prefix || normalized.startsWith(`${prefix}/`))
 }
 
-function normalizePathnameForPrivateCheck(pathname: string) {
+function normalizePathname(pathname: string) {
   return pathname
     .split('/')
     .map((segment) => {

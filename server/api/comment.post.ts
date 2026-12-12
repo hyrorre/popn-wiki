@@ -1,5 +1,5 @@
-import { commentsTable, usersTable } from '../db/schema'
-import { eq, sql } from 'drizzle-orm'
+import { commentsTable } from '../db/schema'
+import { sql } from 'drizzle-orm'
 import { db } from '@nuxthub/db'
 import { checkRateLimit } from '~/server/utils/rateLimit'
 import { readZodBody } from '~/server/utils/validation'
@@ -41,22 +41,11 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, message: 'Invalid reply target.' })
   }
 
-  // プロフィール情報を取得して結合 (Drizzleのjoinを使うことも可能)
-  const profile = await db
-    .select({
-      id: usersTable.id,
-      name: usersTable.name,
-      avatar: usersTable.avatar
-    })
-    .from(usersTable)
-    .where(eq(usersTable.id, user.id))
-    .get()
-
   await invalidateCommentMutationCaches(event, path, 'create')
 
   return {
     ...inserted,
-    profiles: profile
+    profiles: { id: user.id, name: user.name, avatar: user.avatar }
   }
 })
 

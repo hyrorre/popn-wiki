@@ -71,7 +71,7 @@ const page = computed({
     })
   }
 })
-const canSearch = computed(() => query.value.length >= 2)
+const canSearch = computed(() => query.value.length >= 2 && query.value.length <= 100)
 
 const emptyResponse = computed<SearchResponse>(() => ({
   query: query.value,
@@ -94,7 +94,12 @@ const searchTabs = [
   { label: 'コメント', value: 'comments', icon: 'i-lucide-messages-square' }
 ]
 
-const { data: pageData, status: pageStatus } = await useAsyncData<SearchResponse>(
+const {
+  data: pageData,
+  status: pageStatus,
+  error: pageError,
+  refresh: refreshPages
+} = await useAsyncData<SearchResponse>(
   async () => {
     if (!canSearch.value || activeTab.value !== 'pages') {
       return emptyResponse.value
@@ -114,7 +119,12 @@ const { data: pageData, status: pageStatus } = await useAsyncData<SearchResponse
   }
 )
 
-const { data: commentData, status: commentStatus } = await useAsyncData<CommentSearchResponse>(
+const {
+  data: commentData,
+  status: commentStatus,
+  error: commentError,
+  refresh: refreshComments
+} = await useAsyncData<CommentSearchResponse>(
   async () => {
     if (!canSearch.value || activeTab.value !== 'comments') {
       return emptyCommentResponse.value
@@ -136,6 +146,9 @@ const { data: commentData, status: commentStatus } = await useAsyncData<CommentS
 
 const activeData = computed(() => (activeTab.value === 'comments' ? commentData.value : pageData.value))
 const activeStatus = computed(() => (activeTab.value === 'comments' ? commentStatus.value : pageStatus.value))
+const activeError = computed(() => (activeTab.value === 'comments' ? commentError.value : pageError.value))
+const retrySearch = () => (activeTab.value === 'comments' ? refreshComments() : refreshPages())
+if (import.meta.server && activeError.value) setResponseStatus(activeError.value.statusCode || 500)
 
 const totalPages = computed(() => {
   if (!activeData.value || activeData.value.total === 0) {
@@ -162,10 +175,10 @@ watch(page, (newVal) => {
 
 const resultLabel = computed(() => {
   if (!canSearch.value) {
-    return '2文字以上で検索してください。'
+    return query.value.length > 100 ? '100文字以内で検索してください。' : '2文字以上で検索してください。'
   }
 
-  if (!activeData.value) {
+  if (!activeData.value || activeStatus.value !== 'success') {
     return ''
   }
 
@@ -257,6 +270,13 @@ function escapeRegExp(value: string) {
       <p class="font-medium text-muted">検索語を入力してください。</p>
     </div>
 
+    <u-alert
+      v-else-if="activeError"
+      color="error"
+      variant="subtle"
+      title="検索に失敗しました。"
+      :actions="[{ label: '再試行', onClick: retrySearch }]"
+    />
     <div
       v-else-if="activeData && activeData.items.length === 0"
       class="rounded-2xl border border-dashed border-default bg-gray-50 py-20 text-center dark:bg-gray-800/50"

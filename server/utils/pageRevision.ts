@@ -5,7 +5,7 @@ import { pagesTable } from '~/server/db/schema'
 
 // FTS5 の仮想テーブルは Drizzle schema/migration の管理対象にせず、
 // revision と同一 batch で更新するための query builder としてだけ定義する。
-const pageSearchFtsTable = sqliteTable('page_search_fts', {
+export const pageSearchFtsTable = sqliteTable('page_search_fts', {
   path: text().notNull(),
   title: text().notNull(),
   body: text().notNull(),

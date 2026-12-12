@@ -1,4 +1,7 @@
 import type { H3Event } from 'h3'
+import { db } from '@nuxthub/db'
+import { inArray, lt, lte, or, sql } from 'drizzle-orm'
+import { rateLimitsTable as counters } from '../db/schema'
 
 type RateLimitOptions = {
   /** キーのプレフィックス（エンドポイント識別用） */
@@ -9,78 +12,40 @@ type RateLimitOptions = {
   window?: number
 }
 
-const localCounters = new Map<string, { count: number; expiresAt: number }>()
-
-/**
- * Fixed Window Counter 方式のレート制限。
- * NuxtHub KV/Nitro storage を使い、Cloudflare Workers の複数インスタンス間で共有される。
- *
- * @throws 429 Too Many Requests — 制限を超えた場合
- */
+// KV の同一キーを連続更新せず、D1 の単一文で上限の判定と加算を行う。
+// ウィンドウは最初に許可した時点から固定し、期限を過ぎたときだけ更新する。
 export async function checkRateLimit(event: H3Event, options: RateLimitOptions) {
   const { key, limit, window = 60 } = options
-
-  const ip = getClientIP(event)
-  const kvKey = `rl:${key}:${ip}`
-
-  const storage = useStorage('kv')
-  const current = await getCounter(storage, kvKey)
-
-  const remaining = Math.max(0, limit - current - 1)
-  setResponseHeader(event, 'X-RateLimit-Limit', limit.toString())
-  setResponseHeader(event, 'X-RateLimit-Remaining', remaining.toString())
-
-  if (current >= limit) {
-    throw createError({
-      statusCode: 429,
-      message: 'Too many requests. Please try again later.'
-    })
-  }
-
-  await setCounter(storage, kvKey, current + 1, window)
-}
-
-async function getCounter(storage: ReturnType<typeof useStorage>, key: string) {
-  try {
-    return (await storage.getItem<number>(key)) || 0
-  } catch (error) {
-    if (!isLocalDev()) {
-      throw error
-    }
-    return getLocalCounter(key)
-  }
-}
-
-async function setCounter(storage: ReturnType<typeof useStorage>, key: string, count: number, ttl: number) {
-  try {
-    await storage.setItem(key, count, { ttl })
-  } catch (error) {
-    if (!isLocalDev()) {
-      throw error
-    }
-    setLocalCounter(key, count, ttl)
-  }
-}
-
-function getLocalCounter(key: string) {
+  const input = new TextEncoder().encode(`${key}:${getClientIP(event)}`)
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', input))
+  const counterKey = Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('')
   const now = Date.now()
-  const entry = localCounters.get(key)
-  if (!entry || entry.expiresAt <= now) {
-    localCounters.delete(key)
-    return 0
+  const expired = lte(counters.expiresAt, now)
+  const counter = await db
+    .insert(counters)
+    .values({ key: counterKey, count: 1, expiresAt: now + window * 1000 })
+    .onConflictDoUpdate({
+      target: counters.key,
+      set: {
+        count: sql`CASE WHEN ${expired} THEN 1 ELSE ${counters.count} + 1 END`,
+        expiresAt: sql`CASE WHEN ${expired} THEN excluded.expires_at ELSE ${counters.expiresAt} END`
+      },
+      setWhere: or(expired, lt(counters.count, limit))
+    })
+    .returning({ count: counters.count })
+    .get()
+
+  setResponseHeader(event, 'X-RateLimit-Limit', String(limit))
+  setResponseHeader(event, 'X-RateLimit-Remaining', String(counter ? limit - counter.count : 0))
+  if (!counter) {
+    throw createError({ statusCode: 429, message: 'Too many requests. Please try again later.' })
   }
-  return entry.count
-}
 
-function setLocalCounter(key: string, count: number, ttl: number) {
-  localCounters.set(key, {
-    count,
-    expiresAt: Date.now() + ttl * 1000
-  })
-}
-
-function isLocalDev() {
-  return process.env.NODE_ENV !== 'production'
+  if (counter.count === 1) {
+    // 新しい枠を作るときだけ、期限切れの行を少量ずつ除去する。
+    const stale = db.select({ key: counters.key }).from(counters).where(expired).limit(20)
+    event.waitUntil(db.delete(counters).where(inArray(counters.key, stale)).execute())
+  }
 }
 
 function getClientIP(event: H3Event) {

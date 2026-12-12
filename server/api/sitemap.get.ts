@@ -2,6 +2,7 @@ import { db } from '@nuxthub/db'
 import { aliasedTable, and, eq, gt, notExists, sql } from 'drizzle-orm'
 import type { SitemapUrlInput } from '@nuxtjs/sitemap'
 import { pagesTable } from '../db/schema'
+import { pageHref } from '~/utils/pageHref'
 import { CDN_CACHE_TTL, setPublicCdnCacheHeaders } from '~/server/utils/cacheHeaders'
 import { getSitemapWorkersCacheTags, setWorkersCacheTags } from '~/server/utils/workersCache'
 
@@ -29,7 +30,8 @@ export default defineSitemapEventHandler(async (event): Promise<SitemapUrlInput[
 
   const result = pages.map((page) =>
     asSitemapUrl({
-      loc: normalizePageLoc(page.path),
+      loc: pageHref(page.path),
+      _encoded: true,
       lastmod: page.updatedAt
     })
   )
@@ -38,7 +40,3 @@ export default defineSitemapEventHandler(async (event): Promise<SitemapUrlInput[
   setWorkersCacheTags(event, getSitemapWorkersCacheTags())
   return result
 })
-
-function normalizePageLoc(path: string) {
-  return path.startsWith('/') ? path : `/${path}`
-}

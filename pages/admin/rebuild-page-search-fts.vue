@@ -68,7 +68,9 @@ async function runRebuild(reset: boolean) {
     <div v-if="isAdmin" class="mx-auto flex max-w-3xl flex-col gap-6">
       <div class="flex flex-col gap-1">
         <h1 class="text-2xl font-bold text-gray-900 dark:text-white">ページ検索FTS再構築</h1>
-        <p class="text-sm text-muted">rebuild-page-search-fts</p>
+        <p class="text-sm text-muted">
+          再構築中も通常検索を利用できます。「完了」が表示されるまで続きから実行してください。
+        </p>
       </div>
 
       <UCard>

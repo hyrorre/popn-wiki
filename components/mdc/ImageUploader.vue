@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { imageMarkdown } from '~/shared/imageUrl'
+
+const config = useRuntimeConfig()
 const fileInput = ref<HTMLInputElement | null>(null)
 const uploading = ref(false)
 const errorMessage = ref('')
@@ -38,7 +41,7 @@ const upload = async (event: Event) => {
 
 const markdownText = computed(() => {
   if (!result.value) return ''
-  return `![${result.value.filename}](${result.value.url})`
+  return imageMarkdown(result.value, config.public.imageBasePath)
 })
 
 const copied = ref(false)

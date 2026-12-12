@@ -1,27 +1,8 @@
-import { runTask } from 'nitropack/runtime'
-import { parseBackfillCommentAstPayload } from '~/server/utils/adminTaskPayload'
 import { requireApiAdmin } from '~/server/utils/authorization'
+import { backfillCommentAst } from '~/server/utils/backfillCommentAst'
 
-type BackfillCommentAstResult = {
-  scanned: number
-  updated: number
-  failed: Array<{ id: number; message: string }>
-  touchedPaths: string[]
-}
-
-const BACKFILL_COMMENT_AST_TASK = 'backfill-comment-ast'
-
-export default defineEventHandler(async (event): Promise<BackfillCommentAstResult> => {
+export default defineEventHandler(async (event) => {
   await requireApiAdmin(event)
-
-  const body = await readBody(event)
-  const { result } = await runTask<BackfillCommentAstResult>(BACKFILL_COMMENT_AST_TASK, {
-    payload: parseBackfillCommentAstPayload(body)
-  })
-
-  if (!result) {
-    throw createError({ statusCode: 500, message: 'Backfill task returned no result.' })
-  }
-
-  return result
+  // runTask は同名の実行中タスクの結果を返すため、リクエストごとに処理する。
+  return backfillCommentAst(await readBody(event), event)
 })

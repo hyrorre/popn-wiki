@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest'
 import { mountSuspended } from '@nuxt/test-utils/runtime'
 import { MDCRenderer } from '#components'
 import SafeMarkdown from '../../components/SafeMarkdown.vue'
+import Sortable from '../../components/mdc/Sortable.vue'
 import { parseSafeMarkdown } from '../../server/utils/markdown'
 
 const value =
@@ -28,6 +29,35 @@ describe('safe HTML layout', () => {
       expect(wrapper.find('section.footnotes').exists()).toBe(true)
       wrapper.unmount()
     })
+  }
+})
+
+test('sorts plain rows in both directions and keeps vertically merged rows together', async () => {
+  for (const merged of [false, true]) {
+    const source = [
+      '::sortable',
+      '| Song | Level |',
+      '| --- | --- |',
+      '| A | 3 |',
+      merged ? '| ~ | 1 |' : '| C | 1 |',
+      '| B | 2 |',
+      '::'
+    ].join('\n')
+    const wrapper = await mountSuspended(SafeMarkdown, {
+      props: { value: source },
+      attrs: { components: { sortable: Sortable } },
+      global: { components: { Sortable }, stubs: { Icon: true } }
+    })
+    const levels = () => wrapper.findAll('tbody tr').map((row) => row.findAll('td').at(-1)?.text())
+    const header = wrapper.findAll('thead th')[1]!
+    expect(levels()).toEqual(['3', '1', '2'])
+    expect(header.attributes('title')).toBe(merged ? undefined : 'クリックでソート')
+    await header.trigger('click')
+    expect(levels()).toEqual(merged ? ['3', '1', '2'] : ['1', '2', '3'])
+    await header.trigger('click')
+    expect(levels()).toEqual(merged ? ['3', '1', '2'] : ['3', '2', '1'])
+    if (merged) expect(wrapper.get('tbody td[rowspan="2"]').text()).toBe('A')
+    wrapper.unmount()
   }
 })
 

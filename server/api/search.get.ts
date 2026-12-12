@@ -4,6 +4,7 @@ import { pagesTable } from '../db/schema'
 import { isMissingPageSearchIndex, isPageSearchIndexError } from '../utils/pageSearchIndex'
 import { searchQuerySchema } from '~/shared/zod'
 import { parseZodQuery } from '~/server/utils/validation'
+import { lowerSearchText } from '~/server/utils/searchTerms'
 
 type SearchMatchType = 'title' | 'path' | 'body'
 type SnippetType = SearchMatchType
@@ -75,12 +76,13 @@ async function readSearchResult(terms: string[], page: number, limit: number): P
 async function readPageFtsSearchResult(terms: string[], page: number, limit: number): Promise<SearchResult> {
   const ftsQuery = buildFtsQuery(terms)
   const offset = (page - 1) * limit
-  const countResult = await db.get<{ total: number }>(sql`
-    SELECT count(*) AS total
-    FROM page_search_fts
-    WHERE page_search_fts MATCH ${ftsQuery}
+  const [countResult] = await db.all<{ total: number }>(sql`
+    SELECT (SELECT count(*) FROM page_search_fts WHERE page_search_fts MATCH ${ftsQuery}) AS total
+    FROM page_search_fts_state
+    WHERE id = 1 AND cursor IS NULL
   `)
-  const total = Number(countResult?.total ?? 0)
+  if (!countResult) return readLegacySearchResult(terms, page, limit)
+  const total = Number(countResult.total)
 
   if (total === 0) {
     return { total: 0, items: [] }
@@ -171,27 +173,30 @@ function buildLatestVisiblePageCondition(terms: string[], newerRevision: typeof 
     ),
     sql`NOT EXISTS (
       SELECT 1 FROM json_each(${JSON.stringify(terms)}) AS search_terms
-      WHERE instr(lower(${pagesTable.title}), search_terms.value) = 0
-        AND instr(lower(${pagesTable.path}), search_terms.value) = 0
-        AND instr(lower(${pagesTable.body}), search_terms.value) = 0
+      WHERE instr(${lowerSearchText(pagesTable.title, terms)}, search_terms.value) = 0
+        AND instr(${lowerSearchText(pagesTable.path, terms)}, search_terms.value) = 0
+        AND instr(${lowerSearchText(pagesTable.body, terms)}, search_terms.value) = 0
     )`
   )
 }
 
 function buildLegacySearchScore(terms: string[]) {
   // Match calculateScore before pagination; JSON keeps the number of D1 bindings bounded.
-  const title = sql`lower(coalesce(nullif(${pagesTable.title}, ''), CASE
+  const title = lowerSearchText(
+    sql`coalesce(nullif(${pagesTable.title}, ''), CASE
     WHEN ${pagesTable.path} = '/' THEN 'Home'
     ELSE substr(${pagesTable.path}, length(rtrim(${pagesTable.path}, replace(${pagesTable.path}, '/', ''))) + 1)
-  END))`
+  END)`,
+    terms
+  )
   return sql<number>`(
     SELECT coalesce(sum(
       CASE WHEN instr(${title}, search_terms.value) > 0 THEN 40 ELSE 0 END
       + CASE WHEN instr(${title}, search_terms.value) = 1 THEN 10 ELSE 0 END
-      + CASE WHEN instr(lower(${pagesTable.path}), search_terms.value) > 0 THEN 30 ELSE 0 END
-      + CASE WHEN instr(lower(${pagesTable.path}), search_terms.value) = 1
-          OR instr(lower(${pagesTable.path}), '/' || search_terms.value) > 0 THEN 10 ELSE 0 END
-      + CASE WHEN instr(lower(${pagesTable.body}), search_terms.value) > 0 THEN 10 ELSE 0 END
+      + CASE WHEN instr(${lowerSearchText(pagesTable.path, terms)}, search_terms.value) > 0 THEN 30 ELSE 0 END
+      + CASE WHEN instr(${lowerSearchText(pagesTable.path, terms)}, search_terms.value) = 1
+          OR instr(${lowerSearchText(pagesTable.path, terms)}, '/' || search_terms.value) > 0 THEN 10 ELSE 0 END
+      + CASE WHEN instr(${lowerSearchText(pagesTable.body, terms)}, search_terms.value) > 0 THEN 10 ELSE 0 END
     ), 0)
     FROM json_each(${JSON.stringify(terms)}) AS search_terms
   )`

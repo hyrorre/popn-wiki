@@ -57,7 +57,7 @@ describe('API payload schemas', () => {
     })
 
     expect(result).toEqual({
-      path: '/page',
+      path: 'page',
       body: 'hello',
       replyTo: null
     })
@@ -85,7 +85,7 @@ describe('API payload schemas', () => {
     })
 
     expect(result).toEqual({
-      path: '/music/popn',
+      path: 'music/popn',
       body: '# Title',
       baseRevision: 1,
       message: 'edit',

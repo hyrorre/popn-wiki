@@ -5,12 +5,8 @@ const {
   data: form,
   error,
   status
-} = useAsyncData(async () => {
-  const profile = await $fetch('/api/profile')
-  return {
-    ...profile,
-    name: profile.name ?? ''
-  }
+} = useFetch('/api/profile', {
+  transform: (profile) => ({ ...profile, name: profile.name ?? '' })
 })
 
 const message = ref('')
@@ -51,7 +47,7 @@ const submit = async () => {
     <div v-else-if="error">{{ error.message }}</div>
     <u-form v-else-if="form" :state="form" @submit="submit">
       <u-form-field label="ユーザー名" name="name">
-        <u-input v-model="form.name" required class="w-full" size="lg" />
+        <u-input v-model="form.name" :disabled="isSubmitting" required class="w-full" size="lg" />
       </u-form-field>
       <div class="mt-4 flex justify-end items-center">
         <div class="mr-4">{{ message }}</div>

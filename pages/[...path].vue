@@ -13,12 +13,13 @@ const { app } = useAppConfig()
 const pendingPage = usePendingPage()
 const isSignedInForUi = computed(() => Boolean(user.value || authHint.value))
 
-const path = computed(() => {
-  const rawPath = typeof route.params.path === 'string' ? route.params.path : route.params.path?.join('/')
-  // API 側（wikiPathSchema）は前後空白を trim して解決するため、取得・表示・コメント・キャッシュタグで同じパスを使う。
-  return rawPath ? rawPath.trim() : '/'
-})
-const { data: fetchedPage, error: fetchError } = await useFetch<Page>('/api/page', {
+const path = computed(() => pagePathFromParams(route.params.path))
+const {
+  data: fetchedPage,
+  error: fetchError,
+  refresh,
+  status
+} = await useFetch<Page>('/api/page', {
   query: { path }
 })
 
@@ -35,7 +36,9 @@ watch(
 )
 
 // ページの状態
-const pageNotFound = computed(() => !page.value && !!fetchError.value)
+const pageNotFound = computed(() => !page.value && fetchError.value?.statusCode === 404)
+const loadFailed = computed(() => !page.value && !!fetchError.value && !pageNotFound.value)
+if (import.meta.server && loadFailed.value) setResponseStatus(fetchError.value?.statusCode || 500)
 const isDeleted = computed(() => page.value?.body === '')
 
 // AST をパースして保持（API からは JSON 文字列で届く）
@@ -53,7 +56,7 @@ const mdcAst = computed(() => sanitizeUnknownMdcDocument(storedDocument.value))
 const pageMetadata = computed(() => mdcAst.value?.data ?? sanitizeUnknownMdcMetadata(storedDocument.value))
 
 watchEffect(() => {
-  setCanEdit(isSignedInForUi.value)
+  setCanEdit(isSignedInForUi.value && !loadFailed.value)
   if (page.value) {
     setRevision(page.value.revision)
   } else {
@@ -75,9 +78,11 @@ const discussionTitle = computed(() => {
   return pageMetadata.value?.['discussion-title'] || pageMetadata.value?.discussionTitle
 })
 
-const pageTitle = computed(() => pageMetadata.value?.title || (page.value ? path.value : 'Page Not Found'))
+const pageTitle = computed(() =>
+  loadFailed.value ? '読み込みエラー' : pageMetadata.value?.title || (page.value ? path.value : 'Page Not Found')
+)
 const pageDescription = computed(() => pageMetadata.value?.description || app.description)
-const canonicalUrl = computed(() => `${app.url}${path.value === '/' ? '' : `/${path.value}`}`)
+const canonicalUrl = computed(() => (path.value === '/' ? app.url : app.url + pageHref(path.value)))
 
 useHead(() => ({
   title: pageTitle.value,
@@ -109,11 +114,18 @@ useSeoMeta({
     </u-slideover>
 
     <main class="w-full overflow-hidden">
+      <u-alert
+        v-if="loadFailed"
+        color="error"
+        variant="subtle"
+        title="ページの読み込みに失敗しました。"
+        :actions="[{ label: '再試行', loading: status === 'pending', onClick: () => refresh() }]"
+      />
       <!-- ページが存在しない場合 -->
-      <template v-if="pageNotFound">
+      <template v-else-if="pageNotFound">
         <div class="py-12 text-center">
           <p class="text-muted mb-6 text-lg">このページはまだ存在しません。</p>
-          <u-button v-if="isSignedInForUi" size="lg" icon="i-lucide-plus" :to="`/edit/${path}`">新規作成</u-button>
+          <u-button v-if="isSignedInForUi" size="lg" icon="i-lucide-plus" :to="editPageHref(path)">新規作成</u-button>
         </div>
       </template>
 
@@ -121,7 +133,7 @@ useSeoMeta({
       <template v-else-if="isDeleted">
         <div class="text-center py-12">
           <p class="text-muted mb-6 text-lg">このページは削除されています。</p>
-          <u-button v-if="isSignedInForUi" size="lg" icon="i-lucide-rotate-ccw" :to="`/edit/${path}`">
+          <u-button v-if="isSignedInForUi" size="lg" icon="i-lucide-rotate-ccw" :to="editPageHref(path)">
             新規作成 または 復元
           </u-button>
         </div>
@@ -135,8 +147,16 @@ useSeoMeta({
 
         <!-- ディスカッション機能 -->
         <div v-if="hasDiscussion" class="mt-12 pt-8 border-t border-default">
-          <Discussion :path="path" :discussion-title="discussionTitle" />
+          <Discussion :key="path" :path="path" :discussion-title="discussionTitle" />
         </div>
+        <ClientOnly v-else>
+          <u-alert
+            v-if="/^#comment-\d+$/.test(route.hash)"
+            class="mt-8"
+            color="warning"
+            title="このページではコメント欄が無効になっています。"
+          />
+        </ClientOnly>
       </template>
     </main>
   </u-container>

@@ -31,9 +31,6 @@ const columns: TableColumn<BrokenLink>[] = [
 const rows = computed<BrokenLink[]>(() => data.value?.brokenLinks || [])
 const warnings = computed(() => data.value?.warnings || [])
 
-const toPagePath = (path: string) => `/${path === '/' ? '' : path}`.replace(/\/+$/, '') || '/'
-const toEditPath = (path: string) => (path === '/' ? '/edit/' : `/edit/${path}`)
-
 const getTypeLabel = (type: BrokenLink['type']) => {
   switch (type) {
     case 'internal':
@@ -90,8 +87,8 @@ const getTypeLabel = (type: BrokenLink['type']) => {
 
       <UTable :columns="columns" :data="rows" :loading="pending">
         <template #sourcePath-cell="{ row }">
-          <ULink :to="toPagePath(row.original.sourcePath)" class="text-primary-500 hover:underline font-medium">
-            {{ toPagePath(row.original.sourcePath) }}
+          <ULink :to="pageHref(row.original.sourcePath)" class="text-primary-500 hover:underline font-medium">
+            {{ row.original.sourcePath }}
           </ULink>
         </template>
 
@@ -120,7 +117,7 @@ const getTypeLabel = (type: BrokenLink['type']) => {
               size="xs"
               variant="ghost"
               color="neutral"
-              :to="toEditPath(row.original.sourcePath)"
+              :to="editPageHref(row.original.sourcePath)"
               title="編集して修正"
             />
           </div>

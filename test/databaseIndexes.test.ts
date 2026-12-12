@@ -18,6 +18,52 @@ function plan(sql: string) {
 }
 
 describe('migrated database lookup indexes', () => {
+  test('normalizes legacy paths together and rejects ambiguous histories before moving data', () => {
+    const existing = new Database(':memory:')
+    const migration = readFileSync(new URL('0014_normalize_wiki_paths.sql', migrations), 'utf8')
+    try {
+      existing.exec(`
+        CREATE TABLE pages (path TEXT, revision INTEGER, PRIMARY KEY (path, revision));
+        CREATE TABLE comments (path TEXT);
+        CREATE VIRTUAL TABLE page_search_fts USING fts5(path);
+        INSERT INTO pages VALUES ('/', 1), ('/old', 1), ('/old', 2), ('old', 3);
+        INSERT INTO comments VALUES ('/old');
+        INSERT INTO page_search_fts VALUES ('/old');
+      `)
+      expect(() => existing.exec(migration)).toThrow(/wiki_path_collision/)
+      expect(existing.query('SELECT path FROM comments').get()).toEqual({ path: '/old' })
+      existing.exec("DELETE FROM pages WHERE path = 'old'")
+      existing.exec("INSERT INTO comments VALUES ('old')")
+      expect(() => existing.exec(migration)).toThrow(/wiki_path_collision/)
+      existing.exec("DELETE FROM comments WHERE path = 'old'")
+      for (const whitespace of [' ', '\u00a0', '\u1680', '\u2002', '\u2028', '\u202f', '\u205f', '\u3000', '\ufeff']) {
+        existing.query('INSERT INTO comments VALUES (?)').run('/' + whitespace + 'name')
+        expect(() => existing.exec(migration)).toThrow(/wiki_path_collision/)
+        expect(existing.query('SELECT path FROM pages WHERE revision = 2').get()).toEqual({ path: '/old' })
+        existing.query('DELETE FROM comments WHERE path = ?').run('/' + whitespace + 'name')
+      }
+      existing.exec(migration)
+      expect(existing.query('SELECT path FROM pages ORDER BY path').values()).toEqual([['/'], ['old'], ['old']])
+      expect(existing.query('SELECT path FROM comments').get()).toEqual({ path: 'old' })
+      expect(existing.query('SELECT path FROM page_search_fts').get()).toEqual({ path: 'old' })
+    } finally {
+      existing.close()
+    }
+  })
+
+  test('only enables FTS immediately for a fresh database', () => {
+    const state = 'SELECT cursor FROM page_search_fts_state WHERE id = 1'
+    expect(database.query(state).get()).toEqual({ cursor: null })
+    const existing = new Database(':memory:')
+    try {
+      existing.exec("CREATE TABLE pages (path TEXT); INSERT INTO pages VALUES ('existing')")
+      existing.exec(readFileSync(new URL('0013_page_search_state.sql', migrations), 'utf8'))
+      expect(existing.query(state).get()).toEqual({ cursor: '' })
+    } finally {
+      existing.close()
+    }
+  })
+
   test('reply lookup supports both visible children and traversal through deleted ancestors', () => {
     for (const condition of ['', ' AND deleted_at IS NULL', " AND path = 'target' AND deleted_at IS NULL"]) {
       const details = plan(`SELECT id FROM comments WHERE reply_to = 1${condition}`)

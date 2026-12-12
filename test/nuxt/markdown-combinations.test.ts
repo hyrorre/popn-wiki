@@ -33,6 +33,35 @@ async function render(value: string, mode: 'preview' | 'stored') {
   })
 }
 
+describe('definition list boundaries', () => {
+  for (const mode of ['preview', 'stored'] as const) {
+    test(`keeps fenced examples and converts only indented legacy definitions in ${mode}`, async () => {
+      const source = [
+        '```ini',
+        '; configuration comment',
+        'x = 1',
+        '```',
+        '',
+        '   ~~~',
+        ': example',
+        '   ~~~',
+        '',
+        '    ; Term',
+        '    : Explanation'
+      ].join('\n')
+      const wrapper = await render(source, mode)
+      const blocks = wrapper.findAll('pre')
+      expect(blocks).toHaveLength(2)
+      expect(blocks[0]?.text()).toContain('; configuration comment')
+      expect(blocks[1]?.text()).toContain(': example')
+      expect(wrapper.findAll('dl')).toHaveLength(1)
+      expect(wrapper.get('dt').text()).toBe('Term')
+      expect(wrapper.get('dd').text()).toBe('Explanation')
+      wrapper.unmount()
+    })
+  }
+})
+
 function expectMixedTable(wrapper: VueWrapper) {
   const cells = wrapper.findAll('tbody td')
   expect(cells).toHaveLength(9)

@@ -3,6 +3,9 @@ import { blob } from '@nuxthub/blob'
 import { aliasedTable, and, asc, eq, gt, inArray, notExists, sql } from 'drizzle-orm'
 import { visit } from 'unist-util-visit'
 import { pagesTable } from '../../db/schema'
+import { imageHref } from '~/shared/imageUrl'
+import { resolveWikiLinkTarget } from '~/server/utils/wikiLinkTarget'
+import { pageHref } from '~/utils/pageHref'
 import { requireApiAdmin } from '~/server/utils/authorization'
 
 type LinkInfo = {
@@ -28,89 +31,7 @@ interface MDCNode {
   value?: string
 }
 
-const SKIPPED_PROTOCOLS = ['mailto:', 'tel:', 'javascript:', 'data:']
-const IMAGE_ROUTE_PREFIX = '/api/image/'
-const REDIRECTED_WIKI_PATHS = new Map([['start', '/']])
-const REDIRECTED_IMAGE_ROUTE_PREFIXES = ['/score/start/', '/_media/score/start/']
-const APP_ROUTE_PREFIXES = ['/api/', '/admin/', '/edit/']
-const APP_ROUTES = new Set(['/signin', '/signup', '/profile', '/reply', '/forgot', '/reset', '/verify'])
 const PAGE_CONTENT_BATCH_SIZE = 25
-
-const stripUrlFragmentAndQuery = (url: string) => url.split('#')[0]?.split('?')[0]?.trim() || ''
-
-const isExternalUrl = (url: string) => url.startsWith('http://') || url.startsWith('https://') || url.startsWith('//')
-
-const shouldSkipUrl = (url: string) => {
-  const normalized = url.trim().toLowerCase()
-  return (
-    !normalized || normalized.startsWith('#') || SKIPPED_PROTOCOLS.some((protocol) => normalized.startsWith(protocol))
-  )
-}
-
-const normalizePathSegments = (path: string) => {
-  const segments: string[] = []
-  for (const segment of path.split('/')) {
-    if (!segment || segment === '.') continue
-    if (segment === '..') {
-      segments.pop()
-      continue
-    }
-    segments.push(segment)
-  }
-  return segments.join('/')
-}
-
-const normalizeRedirectedImagePath = (url: string) => {
-  if (!url.endsWith('.png')) return null
-  const prefix = REDIRECTED_IMAGE_ROUTE_PREFIXES.find((routePrefix) => url.startsWith(routePrefix))
-  if (!prefix) return null
-
-  const filename = url.slice(prefix.length).split('/').pop()?.trim()
-  return filename || null
-}
-
-const normalizeRedirectedWikiPath = (path: string) => {
-  const knownRedirect = REDIRECTED_WIKI_PATHS.get(path)
-  if (knownRedirect) return knownRedirect
-
-  const commentArchiveMatch = path.match(/^その他\/comment\/(.+)_\/(\d+)$/)
-  if (commentArchiveMatch) {
-    return `その他/comment/${commentArchiveMatch[1]}/${commentArchiveMatch[2]}`
-  }
-
-  const difficultyLevelMatch = path.match(/^難易度表\/lv\d+\/(.+)$/i)
-  if (difficultyLevelMatch) {
-    return `難易度表/${difficultyLevelMatch[1]}`
-  }
-
-  return path
-}
-
-const normalizeWikiPath = (rawUrl: string, sourcePath: string) => {
-  const url = stripUrlFragmentAndQuery(rawUrl)
-  if (shouldSkipUrl(url) || isExternalUrl(url)) return null
-  if (normalizeRedirectedImagePath(url)) return null
-  if (APP_ROUTES.has(url) || APP_ROUTE_PREFIXES.some((prefix) => url.startsWith(prefix))) return null
-
-  const absolutePath = url.startsWith('/')
-    ? url.replace(/^\/+/, '')
-    : normalizePathSegments(`${sourcePath === '/' ? '' : sourcePath.split('/').slice(0, -1).join('/')}/${url}`)
-
-  return normalizeRedirectedWikiPath(absolutePath || '/')
-}
-
-const normalizeImagePath = (rawUrl: string) => {
-  const url = stripUrlFragmentAndQuery(rawUrl)
-  if (shouldSkipUrl(url) || isExternalUrl(url)) return null
-
-  const redirectedImagePath = normalizeRedirectedImagePath(url)
-  const imagePath = redirectedImagePath
-    ? redirectedImagePath
-    : url.startsWith(IMAGE_ROUTE_PREFIX)
-      ? url.slice(IMAGE_ROUTE_PREFIX.length)
-      : url.replace(/^\/+/, '')
-  return imagePath || null
-}
 
 const collectText = (node: MDCNode): string => {
   if (typeof node.value === 'string') return node.value
@@ -182,6 +103,8 @@ export default defineEventHandler(async (event): Promise<BrokenLinksResponse> =>
 
   console.log('[BrokenLinkChecker] Starting full scan...')
 
+  const origin = getRequestURL(event).origin
+  const imageBase = new URL(imageHref('', useRuntimeConfig(event).public.imageBasePath), origin)
   const warnings: string[] = []
   let imagePaths = new Set<string>()
   let canCheckImages = false
@@ -224,51 +147,21 @@ export default defineEventHandler(async (event): Promise<BrokenLinksResponse> =>
           }
         }
 
+        const source = new URL(pageHref(page.path), origin)
         const processUrl = (url: string, type: 'image' | 'link', text: string) => {
-          if (shouldSkipUrl(url) || isExternalUrl(url)) return
+          const target = resolveWikiLinkTarget(url, source, imageBase, type === 'image')
+          if (!target) return
+          if (target.type === 'image') {
+            if (!canCheckImages || (target.path && imagePaths.has(target.path))) return
+          } else if (existingPaths.has(target.path)) return
 
-          if (type === 'image') {
-            if (!canCheckImages) return
-            const imagePath = normalizeImagePath(url)
-            if (imagePath && !imagePaths.has(imagePath)) {
-              console.log(`[BrokenLinkChecker] Found broken image: ${url} on ${page.path}`)
-              addBrokenLink({
-                sourcePath: page.path,
-                targetUrl: url,
-                text: text.substring(0, 100),
-                type: 'image',
-                error: 'Image not found'
-              })
-            }
-            return
-          }
-
-          const redirectedImagePath = normalizeRedirectedImagePath(stripUrlFragmentAndQuery(url))
-          if (redirectedImagePath) {
-            if (canCheckImages && !imagePaths.has(redirectedImagePath)) {
-              console.log(`[BrokenLinkChecker] Found broken redirected image: ${url} on ${page.path}`)
-              addBrokenLink({
-                sourcePath: page.path,
-                targetUrl: url,
-                text: text.substring(0, 100),
-                type: 'image',
-                error: 'Image not found'
-              })
-            }
-            return
-          }
-
-          const targetPath = normalizeWikiPath(url, page.path)
-          if (targetPath && !existingPaths.has(targetPath)) {
-            console.log(`[BrokenLinkChecker] Found broken link: ${url} on ${page.path}`)
-            addBrokenLink({
-              sourcePath: page.path,
-              targetUrl: url,
-              text: text.substring(0, 100),
-              type: 'internal',
-              error: 'Page not found'
-            })
-          }
+          addBrokenLink({
+            sourcePath: page.path,
+            targetUrl: url,
+            text: text.substring(0, 100),
+            type: target.type,
+            error: target.type === 'image' ? 'Image not found' : 'Page not found'
+          })
         }
 
         if (ast) {

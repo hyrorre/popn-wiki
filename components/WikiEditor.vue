@@ -6,6 +6,7 @@ const props = defineProps<{
   path: string
   initialBody: string
   baseRevision: number
+  disabled?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -20,6 +21,7 @@ const errorMessage = ref('')
 const saving = ref(false)
 const loadingHistory = ref(false)
 const restoring = ref<number | null>(null)
+const busy = computed(() => props.disabled || saving.value || restoring.value !== null)
 const revisions = ref<Page[]>([])
 const hasMoreHistory = ref(false)
 const textareaRef = ref<HTMLTextAreaElement | null>(null)
@@ -99,6 +101,7 @@ const loadHistory = async (reset = true) => {
 }
 
 const save = async () => {
+  if (busy.value) return
   saving.value = true
   errorMessage.value = ''
   try {
@@ -129,6 +132,7 @@ const save = async () => {
 }
 
 const restore = async (revision: number) => {
+  if (busy.value) return
   restoring.value = revision
   errorMessage.value = ''
   try {
@@ -159,6 +163,7 @@ const restore = async (revision: number) => {
 const isDirty = computed(() => body.value !== props.initialBody)
 
 defineExpose({
+  busy,
   isDirty
 })
 
@@ -169,18 +174,19 @@ await loadHistory()
   <section class="flex flex-col gap-4">
     <div class="flex flex-wrap gap-3 items-center justify-between bg-muted/30 p-2 rounded-lg border border-default">
       <div class="flex gap-2 items-center flex-1 min-w-[300px]">
-        <u-button icon="i-lucide-check" :loading="saving" @click="save">
+        <u-button icon="i-lucide-check" :loading="saving" :disabled="busy" @click="save">
           {{ saving ? '保存中...' : '保存' }}
         </u-button>
-        <u-button variant="outline" color="neutral" :disabled="saving" @click="$emit('cancel')">キャンセル</u-button>
+        <u-button variant="outline" color="neutral" :disabled="busy" @click="$emit('cancel')">キャンセル</u-button>
         <u-input
           v-model="message"
+          :disabled="busy"
           type="text"
           class="flex-1"
           placeholder="変更メッセージ（任意）"
           icon="i-lucide-message-square-text"
         />
-        <u-checkbox v-model="isMinor" label="小変更" class="text-xs" />
+        <u-checkbox v-model="isMinor" :disabled="busy" label="小変更" class="text-xs" />
       </div>
     </div>
 
@@ -200,10 +206,11 @@ await loadHistory()
           <span class="text-xs text-muted">{{ body.length }} characters</span>
         </div>
         <div>
-          <MarkdownToolbar v-model="body" :textarea="textareaRef" />
+          <MarkdownToolbar v-model="body" :textarea="textareaRef" :disabled="busy" />
           <textarea
             ref="textareaRef"
             v-model="body"
+            :disabled="busy"
             class="border border-default rounded-t-none rounded-b-lg p-4 w-full h-full min-h-[400px] font-mono text-sm leading-relaxed focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all"
             placeholder="Markdownを入力してください..."
           />
@@ -280,7 +287,7 @@ await loadHistory()
                 variant="subtle"
                 color="primary"
                 :loading="restoring === item.revision"
-                :disabled="restoring !== null"
+                :disabled="busy"
                 @click="openRestoreConfirm(item)"
               >
                 復元
@@ -369,6 +376,7 @@ await loadHistory()
           <u-button variant="ghost" color="neutral" @click="isRestoreConfirmOpen = false">キャンセル</u-button>
           <u-button
             color="primary"
+            :disabled="busy"
             @click="
               () => {
                 restore(selectedRevision!.revision)

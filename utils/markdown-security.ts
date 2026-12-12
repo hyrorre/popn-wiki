@@ -1,7 +1,7 @@
 import type { MDCElement, MDCNode, MDCParserResult, MDCRoot } from '@nuxtjs/mdc'
 
 export const MARKDOWN_TABLE_LAYOUT_VERSION = 1
-export const MARKDOWN_RENDER_VERSION = 7
+export const MARKDOWN_RENDER_VERSION = 8
 
 // Obsolete but harmless tags still used by old wiki content. Browsers style them by default.
 // nuxt.config.ts passes them to MDC as custom elements so they render as plain HTML elements

@@ -10,6 +10,11 @@ describe('admin task payloads', () => {
     })
     expect(parseBackfillCommentAstPayload({ limit: 9999, path: ' ' })).toEqual({ limit: 500 })
     expect(parseBackfillCommentAstPayload({ limit: 'invalid' })).toEqual({ limit: 100 })
+    expect(parseBackfillCommentAstPayload({ path: ' /target/path ' }).path).toBe('target/path')
+    expect(parseBackfillCommentAstPayload({ path: '/' }).path).toBe('/')
+    for (const path of [null, 0, '//target', '/\u00a0target']) {
+      expect(() => parseBackfillCommentAstPayload({ path })).toThrow()
+    }
   })
 
   test('clamps search rebuild limits and derives reset from cursor presence', () => {

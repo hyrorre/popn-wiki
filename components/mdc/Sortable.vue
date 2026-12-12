@@ -34,7 +34,7 @@ function getSortValue(text: string, type: string) {
 
 function sortTable(table: HTMLTableElement, colIndex: number, forceDir?: 'asc' | 'desc') {
   const tbody = table.querySelector('tbody')
-  if (!tbody) return
+  if (!tbody || hasMergedRows(table)) return
 
   const rows = Array.from(tbody.querySelectorAll('tr'))
   const type = (attrs[`c${colIndex + 1}`] as string) || 'text'
@@ -66,10 +66,15 @@ function sortTable(table: HTMLTableElement, colIndex: number, forceDir?: 'asc' |
   sortState.value.dir = newDir
 }
 
+// 縦結合セルとその継続行は tr 単位で並べ替えられない。保存された並び順も適用しない。
+function hasMergedRows(table: HTMLTableElement) {
+  return table.querySelector('tbody [rowspan]:not([rowspan="1"])') !== null
+}
+
 onMounted(() => {
   if (!container.value) return
   const table = container.value.querySelector('table')
-  if (!table) return
+  if (!table || hasMergedRows(table)) return
 
   const headers = table.querySelectorAll('th')
   thElements.value = Array.from(headers)
@@ -158,7 +163,6 @@ const quantify_category = (a: string) => {
 
 <style scoped>
 .sortable-table-wrapper :deep(th) {
-  cursor: pointer;
   white-space: nowrap;
 }
 </style>

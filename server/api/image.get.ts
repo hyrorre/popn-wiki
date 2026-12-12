@@ -1,17 +1,21 @@
 import { blob } from '@nuxthub/blob'
+import { imageHref } from '~/shared/imageUrl'
 import { parseClampedInteger } from '~/server/utils/queryInteger'
+import { getImagePathname, serveImage } from '~/server/utils/serveImage'
 
 const MAX_LIMIT = 1000
 const FALLBACK_CURSOR_PREFIX = 'offset:'
 
 export default defineEventHandler(async (event) => {
+  const pathname = getImagePathname(event)
+  if (pathname) return serveImage(event, pathname)
+
   const query = getQuery(event)
   const limit = parseClampedInteger(query.limit, { fallback: MAX_LIMIT, minimum: 1, maximum: MAX_LIMIT })
   const cursor = parseCursor(query.cursor)
   const fallbackOffset = parseFallbackCursor(cursor)
 
   const config = useRuntimeConfig()
-  const basePath = String(config.public.imageBasePath || '/api/image').replace(/\/$/, '')
   const result = await blob.list(fallbackOffset === null ? { limit, cursor } : { limit: MAX_LIMIT })
   const fallbackPagination =
     fallbackOffset !== null || (!result.hasMore && !result.cursor && result.blobs.length > limit)
@@ -26,7 +30,7 @@ export default defineEventHandler(async (event) => {
   const images = selectedBlobs.map((b) => {
     return {
       name: b.pathname,
-      url: `${basePath}/${String(b.pathname).replace(/^\/+/, '')}`,
+      url: imageHref(b.pathname, config.public.imageBasePath),
       created_at: b.uploadedAt
     }
   })

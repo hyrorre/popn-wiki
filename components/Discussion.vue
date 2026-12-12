@@ -22,6 +22,7 @@ type CommentListResponse = {
 }
 
 const { user } = useUserSession()
+const route = useRoute()
 const { authHint } = useAuthUiHint()
 const isSignedInForUi = computed(() => Boolean(user.value || authHint.value))
 
@@ -35,12 +36,25 @@ const commentLayoutOptions: { label: string; value: CommentLayout; icon: string 
   { label: 'フラット', value: 'flat', icon: 'i-lucide-align-justify' }
 ]
 
-// APIリクエストでpathを指定してコメントを取得します
-const { data: commentData } = await useFetch<CommentListResponse>('/api/comment', {
+// 変更後はページを移動しても変更前のキャッシュを使わない。
+let changedAt: string | undefined
+let lastList: { page: number; data: CommentListResponse } | undefined
+const refreshFailedAfterChange = ref(false)
+const {
+  data: commentData,
+  error: commentError,
+  status: commentStatus,
+  refresh: retryComments
+} = await useFetch<CommentListResponse>('/api/comment', {
+  // 再取得の失敗で他のコメントの入力欄を破棄しない。別ページには引き継がない。
+  default: () => (lastList?.page === page.value ? lastList.data : { total: 0, comments: [] }),
   query: {
     path: props.path,
     page,
     limit: itemsPerPage
+  },
+  onRequest({ options }) {
+    if (changedAt) options.query = { ...options.query, fresh: changedAt }
   }
 })
 
@@ -52,6 +66,7 @@ const loadingMore = ref(false)
 watch(
   commentData,
   (value) => {
+    if (commentStatus.value === 'success' && value) lastList = { page: page.value, data: value }
     additionalComments.value = []
     continuationIds.value = value?.continuationIds ?? []
     nodeLimitReached.value = value?.nodeLimitReached ?? (value?.truncated === true && !continuationIds.value.length)
@@ -79,24 +94,11 @@ const loadMoreReplies = async () => {
   }
 }
 
-const refreshComments = async () => {
-  commentData.value = await $fetch<CommentListResponse>('/api/comment', {
-    query: {
-      path: props.path,
-      page: page.value,
-      limit: itemsPerPage,
-      fresh: Date.now().toString()
-    }
-  })
-}
-
 const refreshCommentsAfterMutation = async () => {
-  try {
-    await refreshComments()
-  } catch (error) {
-    console.error(error)
-    alert('コメントの変更は完了しましたが、一覧の更新に失敗しました。再読み込みしてください。')
-  }
+  changedAt = Date.now().toString()
+  // 一覧・エラー状態を同じリクエストで更新し、先行する古い応答は破棄する。
+  await retryComments({ dedupe: 'cancel' })
+  refreshFailedAfterChange.value = !!commentError.value
 }
 
 const comments = computed(() => {
@@ -109,7 +111,8 @@ const comments = computed(() => {
   return [...byId.values()]
 })
 const totalRoots = computed(() => commentData.value?.total || 0)
-const maxPage = computed(() => Math.ceil(totalRoots.value / itemsPerPage))
+const getLastPage = (total: number) => Math.max(1, Math.ceil(total / itemsPerPage))
+const maxPage = computed(() => getLastPage(totalRoots.value))
 
 const jumpPage = ref(1)
 
@@ -127,7 +130,7 @@ const textareaRef = ref<ComponentPublicInstance | null>(null)
 const isSubmitting = ref(false)
 
 const submitComment = async () => {
-  if (!newCommentBody.value.trim() || !user.value) return
+  if (isSubmitting.value || !newCommentBody.value.trim() || !user.value) return
   isSubmitting.value = true
   try {
     await $fetch('/api/comment', {
@@ -148,6 +151,74 @@ const submitComment = async () => {
 }
 
 const commentMap = computed(() => new Map(comments.value.map((comment) => [comment.id, comment])))
+
+const anchorError = ref('')
+const pendingAnchor = ref<{ id: number; page: number }>()
+
+async function revealComment(hash: string) {
+  anchorError.value = ''
+  const id = Number(/^#comment-(\d+)$/.exec(hash)?.[1])
+  pendingAnchor.value = undefined
+  if (!Number.isSafeInteger(id) || id < 1) return
+  // ページ切り替え中は前ページの一覧が残るため、必ず現在のリンク先の位置を調べる。
+  if (commentStatus.value !== 'success' || !commentMap.value.has(id)) {
+    const startPage = page.value
+    try {
+      const { offset } = await $fetch('/api/comment/position', { query: { path: props.path, id } })
+      if (route.hash !== hash || startPage !== page.value) return
+      const targetPage = Math.floor(offset / itemsPerPage) + 1
+      if (targetPage !== page.value || commentStatus.value !== 'success') {
+        pendingAnchor.value = { id, page: targetPage }
+        page.value = targetPage
+        return
+      }
+      // 古い HTML キャッシュや取得上限で抜けている場合は対象のスレッドを直接取得する。
+      await loadLinkedThread(id)
+    } catch {
+      if (route.hash === hash) anchorError.value = 'リンク先のコメントを表示できませんでした。'
+      return
+    }
+  }
+  await scrollToComment(id)
+}
+
+async function loadLinkedThread(id: number) {
+  const initialData = commentData.value
+  const linked = await $fetch<CommentListResponse>('/api/comment', { query: { path: props.path, threadId: id } })
+  if (route.hash !== '#comment-' + id || commentData.value !== initialData) return
+  additionalComments.value.push(...linked.comments)
+}
+
+async function scrollToComment(id: number) {
+  await nextTick()
+  if (route.hash === '#comment-' + id) document.getElementById('comment-' + id)?.scrollIntoView({ block: 'center' })
+}
+
+onMounted(() => {
+  watch(() => route.hash, revealComment, { immediate: true })
+})
+
+watch([commentData, commentStatus], async ([loaded, status]) => {
+  // 失敗時はハッシュを保ち、再試行が成功した時点で表示する。
+  if (status !== 'success' || !loaded) return
+  const lastPage = getLastPage(loaded.total)
+  if (page.value > lastPage) {
+    // 他の利用者が削除した場合も、空になった最終ページから戻す。
+    if (pendingAnchor.value) pendingAnchor.value.page = lastPage
+    page.value = lastPage
+    return
+  }
+  if (!pendingAnchor.value) return
+  const { id, page: targetPage } = pendingAnchor.value
+  pendingAnchor.value = undefined
+  if (targetPage !== page.value || route.hash !== '#comment-' + id) return
+  try {
+    if (!commentMap.value.has(id)) await loadLinkedThread(id)
+    await scrollToComment(id)
+  } catch {
+    if (route.hash === '#comment-' + id) anchorError.value = 'リンク先のコメントを表示できませんでした。'
+  }
+})
 
 const compareCommentsAsc = (a: Comment, b: Comment) => {
   const createdAtDiff = new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
@@ -212,24 +283,14 @@ const flatCommentThreads = computed<FlatCommentThread[]>(() => {
   const threads = new Map<number, FlatCommentThread>()
 
   comments.value.forEach((comment) => {
-    if (!comment.replyTo) {
+    // 続きやリンクから親より先に取得した返信は、それ自体が表示上のルートとなる。
+    if (!comment.replyTo || !commentMap.value.has(comment.replyTo)) {
       threads.set(comment.id, { root: comment, replies: [] })
     }
   })
 
   comments.value.forEach((comment) => {
-    if (!comment.replyTo) return
-
-    const rootId = resolveRootId(comment)
-    const root = commentMap.value.get(rootId)
-
-    if (!root) return
-
-    if (!threads.has(rootId)) {
-      threads.set(rootId, { root, replies: [] })
-    }
-
-    threads.get(rootId)?.replies.push(comment)
+    if (!threads.has(comment.id)) threads.get(resolveRootId(comment))?.replies.push(comment)
   })
 
   return [...threads.values()].map((thread) => ({
@@ -240,7 +301,10 @@ const flatCommentThreads = computed<FlatCommentThread[]>(() => {
 
 // ページ遷移時に上部にスクロール
 watch(page, (newVal) => {
+  refreshFailedAfterChange.value = false
   jumpPage.value = newVal
+  if (pendingAnchor.value?.page === newVal) return
+  pendingAnchor.value = undefined
   const element = document.getElementById('discussion')
   if (element) {
     element.scrollIntoView()
@@ -256,6 +320,17 @@ watch(page, (newVal) => {
     </h3>
 
     <u-alert
+      v-if="commentError"
+      class="mb-6"
+      color="error"
+      title="コメントの読み込みに失敗しました。"
+      :description="
+        refreshFailedAfterChange ? '変更は保存されました。再試行して最新の一覧を取得してください。' : undefined
+      "
+      :actions="[{ label: '再試行', loading: commentStatus === 'pending', onClick: () => retryComments() }]"
+    />
+    <u-alert v-else-if="anchorError" class="mb-6" color="warning" variant="soft" :title="anchorError" />
+    <u-alert
       v-if="nodeLimitReached || continuationIds.length"
       class="mb-6"
       color="warning"
@@ -267,7 +342,9 @@ watch(page, (newVal) => {
       続きの返信を読み込む
     </u-button>
 
-    <div v-if="!comments.length" class="text-muted mb-6">コメントはまだありません。</div>
+    <div v-if="commentStatus === 'success' && !totalRoots && !comments.length" class="text-muted mb-6">
+      コメントはまだありません。
+    </div>
 
     <!-- 表示形式の切り替えは意図的に非表示 (fd908a6) -->
     <div v-else-if="false" class="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -301,6 +378,7 @@ watch(page, (newVal) => {
         <DiscussionComment
           :comment="comment"
           :path="path"
+          :stale="commentStatus !== 'success'"
           :show-children="false"
           :show-reply-target="false"
           @refresh="refreshCommentsAfterMutation"
@@ -329,6 +407,7 @@ watch(page, (newVal) => {
               :key="child.id"
               :comment="child"
               :path="path"
+              :stale="commentStatus !== 'success'"
               :show-reply-target="false"
               @refresh="refreshCommentsAfterMutation"
             />
@@ -342,6 +421,7 @@ watch(page, (newVal) => {
         <DiscussionComment
           :comment="thread.root"
           :path="path"
+          :stale="commentStatus !== 'success'"
           :show-children="false"
           :show-reply-target="false"
           @refresh="refreshCommentsAfterMutation"
@@ -371,6 +451,7 @@ watch(page, (newVal) => {
               :key="reply.id"
               :comment="reply"
               :path="path"
+              :stale="commentStatus !== 'success'"
               :show-children="false"
               :show-reply-target="reply.replyTo !== thread.root.id"
               @refresh="refreshCommentsAfterMutation"
@@ -411,10 +492,11 @@ watch(page, (newVal) => {
         <u-icon name="i-lucide-square-pen" class="w-5 h-5" />
         新しくコメントする
       </h4>
-      <MarkdownToolbar v-model="newCommentBody" :textarea="textareaRef" />
+      <MarkdownToolbar v-model="newCommentBody" :textarea="textareaRef" :disabled="isSubmitting" />
       <u-textarea
         ref="textareaRef"
         v-model="newCommentBody"
+        :disabled="isSubmitting"
         placeholder="ページについての意見や質問を書いてみましょう。"
         :rows="3"
         class="w-full"

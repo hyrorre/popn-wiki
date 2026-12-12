@@ -17,33 +17,48 @@ type CacheInvalidationOperation = {
   run: () => Promise<unknown>
 }
 
-export async function invalidatePageMutationCaches(event: H3Event, path: string): Promise<boolean> {
-  await runRequiredCacheInvalidations('PageMutationCache', [
-    { name: 'recent pages cache', run: () => invalidateRecentPagesCache() },
-    { name: 'recent comments cache', run: () => invalidateRecentCommentsCache() }
-  ])
+const recentPages = { name: 'recent pages cache', run: invalidateRecentPagesCache }
+const recentComments = { name: 'recent comments cache', run: invalidateRecentCommentsCache }
+const RETRY_DELAY_MS = 1100
+const retryAt = new Map<CacheInvalidationOperation, number>()
 
-  return runBestEffortCacheInvalidations('PageMutationExternalCache', [
-    {
-      name: 'Workers Cache',
-      run: () => purgeWorkersCache(event, getPageMutationWorkersCachePurgeOptions(path))
-    },
-    { name: 'CDN cache', run: () => purgeCdnByPrefixes(getPageMutationPurgePrefixes()) }
-  ])
+// 応答のないキャッシュが、既に保存済みの投稿の応答を止めないようにする。
+async function waitForInvalidation(event: H3Event, work: Promise<boolean>) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => {
+      event.waitUntil(work)
+      console.warn('[MutationCache] Continuing slow cache invalidation in the background.')
+      resolve(false)
+    }, 1000)
+  })
+  try {
+    return await Promise.race([work, deadline])
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
-export async function invalidateCommentMutationCaches(
-  event: H3Event,
-  path: string,
-  mutation: 'create' | 'update' | 'delete'
-): Promise<boolean> {
-  if (mutation !== 'update') {
-    await runRequiredCacheInvalidations('CommentMutationCache', [
-      { name: 'recent comments cache', run: () => invalidateRecentCommentsCache() }
+export function invalidatePageMutationCaches(event: H3Event, path: string) {
+  return invalidateMutationCaches(event, [recentPages, recentComments], () =>
+    runBestEffortCacheInvalidations('PageMutationExternalCache', [
+      {
+        name: 'Workers Cache',
+        run: () => purgeWorkersCache(event, getPageMutationWorkersCachePurgeOptions(path))
+      },
+      { name: 'CDN cache', run: () => purgeCdnByPrefixes(getPageMutationPurgePrefixes()) }
     ])
-  }
+  )
+}
 
-  return purgeCommentMutationExternalCaches(event, path)
+export function invalidateCommentMutationCaches(
+  event: H3Event,
+  path: string | string[],
+  mutation: 'create' | 'update' | 'delete' | 'author'
+) {
+  return invalidateMutationCaches(event, mutation === 'update' ? [] : [recentComments], () =>
+    purgeCommentMutationExternalCaches(event, path)
+  )
 }
 
 export async function purgeCommentMutationExternalCaches(event: H3Event | undefined, paths: string | string[]) {
@@ -60,7 +75,7 @@ export async function runBestEffortCacheInvalidations(
   scope: string,
   operations: CacheInvalidationOperation[]
 ): Promise<boolean> {
-  const results = await Promise.allSettled(operations.map((operation) => operation.run()))
+  const results = await Promise.allSettled(operations.map(async (operation) => operation.run()))
   const failures = collectCacheInvalidationFailures(operations, results)
 
   if (failures.length > 0) {
@@ -71,16 +86,44 @@ export async function runBestEffortCacheInvalidations(
   return true
 }
 
-export async function runRequiredCacheInvalidations(
-  scope: string,
-  operations: CacheInvalidationOperation[]
-): Promise<void> {
-  const results = await Promise.allSettled(operations.map((operation) => operation.run()))
-  const failures = collectCacheInvalidationFailures(operations, results)
-
-  if (failures.length > 0) {
-    throw new Error(`[${scope}] Cache invalidation failed: ${failures.join('; ')}`)
+// DB は確定済み。内部キャッシュの障害でも外部の purge を実行し、投稿の再送を誘発しない。
+async function invalidateMutationCaches(
+  event: H3Event,
+  recent: CacheInvalidationOperation[],
+  purge: () => Promise<boolean>
+) {
+  // 予約済みのキーへの追加書き込みは、再試行までの間隔を縮めるので予約分にまとめる。
+  const active = recent.filter((op) => !retryAt.has(op))
+  const results = await Promise.all(
+    active.map((op) => {
+      const work = runBestEffortCacheInvalidations('RecentCache', [op]).then((success) => {
+        // 応答期限後に成功した場合も、その書き込みから次の KV 更新まで間隔を空ける。
+        if (success && retryAt.has(op)) retryAt.set(op, Date.now() + RETRY_DELAY_MS)
+        return success
+      })
+      return waitForInvalidation(event, work)
+    })
+  )
+  const failed = active.filter((op, i) => !results[i] && !retryAt.has(op))
+  if (failed.length) {
+    // 同じ Worker で続いた同一 KV キーの失敗は、書き込み間隔を空けて一度だけ再試行する。
+    for (const op of failed) retryAt.set(op, Date.now() + RETRY_DELAY_MS)
+    event.waitUntil(retryRecentCaches(failed, purge))
   }
+  const external = await waitForInvalidation(event, purge())
+  return external && active.length === recent.length && results.every(Boolean)
+}
+
+async function retryRecentCaches(operations: CacheInvalidationOperation[], purge: () => Promise<boolean>) {
+  for (;;) {
+    const remaining = Math.max(...operations.map((op) => retryAt.get(op) ?? 0)) - Date.now()
+    if (remaining <= 0) break
+    await new Promise((resolve) => setTimeout(resolve, remaining))
+  }
+  for (const op of operations) retryAt.delete(op)
+  await runBestEffortCacheInvalidations('RecentCacheRetry', operations)
+  // 失効の合間に古い一覧が再キャッシュされた可能性がある。
+  await purge()
 }
 
 function collectCacheInvalidationFailures(

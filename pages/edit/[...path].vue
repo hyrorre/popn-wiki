@@ -9,11 +9,12 @@ const { app } = useAppConfig()
 const pendingPage = usePendingPage()
 
 const conflictMessage = ref('')
+const reloading = ref(false)
 const deleting = ref(false)
 const isSaved = ref(false)
 const editorRef = ref()
 
-const path = (typeof route.params.path === 'string' ? route.params.path : route.params.path?.join('/')) || '/'
+const path = pagePathFromParams(route.params.path)
 
 onBeforeRouteLeave(() => {
   if (editorRef.value?.isDirty && !isSaved.value) {
@@ -24,29 +25,32 @@ onBeforeRouteLeave(() => {
 })
 
 // ブラウザを閉じる際のアラート
-if (import.meta.client) {
-  window.onbeforeunload = (e) => {
-    if (editorRef.value?.isDirty && !isSaved.value) {
-      e.preventDefault()
-      e.returnValue = ''
-    }
+const beforeUnload = (e: BeforeUnloadEvent) => {
+  if (editorRef.value?.isDirty && !isSaved.value) {
+    e.preventDefault()
+    e.returnValue = ''
   }
 }
+onMounted(() => window.addEventListener('beforeunload', beforeUnload))
+onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 
 const {
   data: page,
   error: fetchError,
+  status,
   refresh
-} = await useFetch('/api/page', {
+} = await useFetch<Page>('/api/page', {
   query: { path, fresh: '1' }
 })
 
 // ページの状態
-const pageNotFound = computed(() => !page.value && !!fetchError.value)
+const pageNotFound = computed(() => !page.value && fetchError.value?.statusCode === 404)
+const loadFailed = computed(() => !page.value && !!fetchError.value && !pageNotFound.value)
+if (import.meta.server && loadFailed.value) setResponseStatus(fetchError.value?.statusCode || 500)
 const isDeleted = computed(() => page.value?.body === '')
 
 watchEffect(() => {
-  setCanEdit(!!user.value)
+  setCanEdit(!!user.value && !loadFailed.value)
   if (page.value) {
     setRevision(page.value.revision)
   } else {
@@ -57,7 +61,7 @@ watchEffect(() => {
 useSeoMeta({
   title: `${path} を編集`,
   ogTitle: `${path} を編集`,
-  ogUrl: `${app.url}/edit/${path}`,
+  ogUrl: app.url + editPageHref(path),
   robots: 'noindex'
 })
 
@@ -65,11 +69,20 @@ const onSaved = async (saved: Page) => {
   conflictMessage.value = ''
   isSaved.value = true
   pendingPage.value = saved
-  await navigateTo(`/${path}`.replace('//', '/'))
+  try {
+    // 遷移確定後も次画面のデータ待ちで編集欄が残る。成功時は破棄までロックを維持する。
+    const failure = await navigateTo({ path: pageHref(path) })
+    if (failure === undefined) return
+  } catch (error) {
+    console.error(error)
+  }
+  page.value = saved
+  isSaved.value = false
+  alert('変更は保存されましたが、ページを開けませんでした。')
 }
 
 const onCancel = async () => {
-  await navigateTo(`/${path}`.replace('//', '/'))
+  await navigateTo({ path: pageHref(path) })
 }
 
 const onConflict = (latestRevision: number) => {
@@ -77,21 +90,33 @@ const onConflict = (latestRevision: number) => {
 }
 
 const reloadLatest = async () => {
-  conflictMessage.value = ''
-  await refresh()
+  if (reloading.value || editorRef.value?.busy) return
+  reloading.value = true
+  try {
+    // useFetch の refresh は失敗時に既存の data を消すため、取得成功まで草稿と基準版を残す。
+    page.value = await $fetch<Page>('/api/page', { query: { path, fresh: '1' } })
+    conflictMessage.value = ''
+  } catch {
+    conflictMessage.value = '最新版の再読込に失敗しました。編集中の内容は残っています。'
+  } finally {
+    reloading.value = false
+  }
 }
 
 // ページ削除
 const deletePage = async () => {
-  if (!confirm('このページを削除しますか？この操作は履歴から復元できます。')) return
+  if (deleting.value || editorRef.value?.busy) return
+  const message = editorRef.value?.isDirty
+    ? 'このページを削除しますか？未保存の編集内容は破棄され、履歴から復元できません。'
+    : 'このページを削除しますか？保存済みの内容は履歴から復元できます。'
+  if (!confirm(message)) return
   deleting.value = true
   try {
     const deleted = await $fetch<Page>('/api/page', {
       method: 'DELETE',
       query: { path, baseRevision: page.value?.revision }
     })
-    pendingPage.value = deleted
-    await navigateTo(`/${path}`)
+    await onSaved(deleted)
   } catch (error: unknown) {
     const err = error as { statusCode?: number; data?: { data?: { latestRevision?: number } } }
     if (err.statusCode === 409) {
@@ -104,9 +129,9 @@ const deletePage = async () => {
   }
 }
 
-useHead({
-  title: page.value ? `編集: ${path}` : '新規作成'
-})
+useHead(() => ({
+  title: loadFailed.value ? '読み込みエラー' : pageNotFound.value ? '新規作成' : `編集: ${path}`
+}))
 </script>
 
 <template>
@@ -126,7 +151,14 @@ useHead({
         <u-button class="mt-4" to="/signin">ログインページへ</u-button>
       </div>
 
-      <template v-else>
+      <u-alert
+        v-else-if="loadFailed"
+        color="error"
+        variant="subtle"
+        title="ページの読み込みに失敗しました。"
+        :actions="[{ label: '再試行', loading: status === 'pending', onClick: () => refresh() }]"
+      />
+      <template v-else-if="page || pageNotFound">
         <div class="mb-8">
           <h2 class="text-2xl font-bold flex items-center gap-2">
             <u-icon name="i-lucide-square-pen" class="text-primary" />
@@ -141,11 +173,13 @@ useHead({
           variant="subtle"
           :title="conflictMessage"
           class="mb-4"
-          :actions="[{ label: '最新版を再読込', onClick: reloadLatest }]"
+          description="再読込すると編集中の内容を最新版で置き換えます。必要な内容は先にコピーしてください。"
+          :actions="[{ label: '最新版を再読込', loading: reloading, disabled: editorRef?.busy, onClick: reloadLatest }]"
         />
 
         <WikiEditor
           ref="editorRef"
+          :disabled="deleting || isSaved || reloading"
           :path="path"
           :initial-body="page?.body || ''"
           :base-revision="page?.revision || 0"
@@ -161,7 +195,7 @@ useHead({
             variant="outline"
             icon="i-lucide-trash-2"
             size="lg"
-            :disabled="deleting"
+            :disabled="deleting || editorRef?.busy"
             @click="deletePage"
           >
             {{ deleting ? '削除中...' : 'このページを削除する' }}

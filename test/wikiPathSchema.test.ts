@@ -8,10 +8,13 @@ describe('Wiki path schema', () => {
     expect(wikiPathSchema.safeParse('genre/popn').success).toBe(true)
   })
 
-  test('trims accepted paths', () => {
+  test('trims paths and uses a single storage key with or without the initial slash', () => {
     const result = wikiPathSchema.parse(' /genre/popn ')
 
-    expect(result).toBe('/genre/popn')
+    expect(result).toBe('genre/popn')
+    expect(wikiPathSchema.parse('/')).toBe('/')
+    expect(wikiPathSchema.parse('/genre/A?#%')).toBe('genre/A?#%')
+    expect(wikiPathSchema.safeParse('/ genre/popn').success).toBe(false)
   })
 
   test('rejects traversal-like segments', () => {

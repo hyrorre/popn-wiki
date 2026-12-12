@@ -2,6 +2,8 @@ import { describe, expect, test } from 'bun:test'
 import { createError } from 'h3'
 import { createBlobStorage } from '@nuxthub/core/blob'
 import { createDriver } from '@nuxthub/core/blob/drivers/cloudflare-r2'
+import { parseSafeMarkdown } from '../server/utils/markdown'
+import { imageHref, imageMarkdown } from '../shared/imageUrl'
 import {
   ensureImageFilenameAvailable,
   putImageIfAbsent,
@@ -15,6 +17,22 @@ const gif = new TextEncoder().encode('GIF89a')
 const webp = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50])
 
 describe('Image upload validation', () => {
+  test.each([
+    '譜面{{途中.png',
+    '曲 {{foo}}.png',
+    '_a_ **b** ~~c~~.png',
+    '曲 &amp; `abc`.png',
+    '譜面 [a] (試) #1?.png',
+    '曲 <abc> :icon.png'
+  ])('keeps the uploaded filename literal in Markdown: %s', async (input) => {
+    const { filename } = validateImageFilename(input)
+    const markdown = imageMarkdown({ filename, url: filename }, '/media/')
+    const { ast } = await parseSafeMarkdown(markdown)
+    expect(ast.body).toMatchObject({
+      children: [{ tag: 'p', children: [{ tag: 'img', props: { alt: input, src: imageHref(input, '/media') } }] }]
+    })
+  })
+
   test('accepts safe original filenames', () => {
     expect(validateImageFilename('score_001.png')).toEqual({ filename: 'score_001.png', extension: 'png' })
     expect(validateImageFilename('ポップン譜面.webp')).toEqual({ filename: 'ポップン譜面.webp', extension: 'webp' })

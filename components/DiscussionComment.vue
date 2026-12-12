@@ -8,6 +8,7 @@ const props = withDefaults(
   defineProps<{
     comment: Comment
     path: string
+    stale?: boolean
     showChildren?: boolean
     showReplyTarget?: boolean
   }>(),
@@ -31,6 +32,8 @@ const editBody = ref(props.comment.body)
 const isEditing = ref(false)
 const isEditingOpen = ref(false)
 const isDeleting = ref(false)
+const busy = computed(() => isReplying.value || isEditing.value || isDeleting.value)
+const actionsDisabled = computed(() => busy.value || props.stale || isReplyingOpen.value)
 
 const replyTextareaRef = ref<ComponentPublicInstance | null>(null)
 const editTextareaRef = ref<ComponentPublicInstance | null>(null)
@@ -65,7 +68,7 @@ const jumpToReplyTarget = () => {
 }
 
 const submitReply = async () => {
-  if (!replyBody.value.trim() || !user.value) return
+  if (busy.value || !replyBody.value.trim() || !user.value) return
   isReplying.value = true
   try {
     await $fetch('/api/comment', {
@@ -93,7 +96,7 @@ const submitReply = async () => {
 }
 
 const submitEdit = async () => {
-  if (!editBody.value.trim() || !user.value) return
+  if (busy.value || !editBody.value.trim() || !user.value) return
   isEditing.value = true
   try {
     await $fetch('/api/comment', {
@@ -118,6 +121,7 @@ const isAdminDelete = computed(() => user.value?.role === 'admin' && props.comme
 const canDelete = computed(() => user.value && (props.comment.userId === user.value.id || user.value.role === 'admin'))
 
 const submitDelete = async () => {
+  if (actionsDisabled.value) return
   const message = isAdminDelete.value
     ? '（管理者として）このコメントを削除しますか？\n（返信がある場合、それらも非表示になります）'
     : 'このコメントを削除しますか？\n（返信がある場合、それらも非表示になります）'
@@ -161,10 +165,11 @@ const submitDelete = async () => {
 
       <!-- 編集モード -->
       <div v-if="isEditingOpen" class="mt-2 text-foreground">
-        <MarkdownToolbar v-model="editBody" :textarea="editTextareaRef" />
+        <MarkdownToolbar v-model="editBody" :textarea="editTextareaRef" :disabled="busy" />
         <u-textarea
           ref="editTextareaRef"
           v-model="editBody"
+          :disabled="busy"
           :rows="3"
           class="w-full"
           :ui="{ base: 'rounded-t-none' }"
@@ -176,7 +181,9 @@ const submitDelete = async () => {
           <SafeMarkdown :value="editBody" class="content prose prose-sm dark:prose-invert max-w-none" />
         </div>
         <div class="flex justify-end gap-2 mt-2">
-          <u-button size="sm" color="neutral" variant="ghost" @click="isEditingOpen = false">キャンセル</u-button>
+          <u-button size="sm" color="neutral" variant="ghost" :disabled="busy" @click="isEditingOpen = false"
+            >キャンセル</u-button
+          >
           <u-button size="sm" color="primary" :loading="isEditing" @click="submitEdit">更新</u-button>
         </div>
       </div>
@@ -197,6 +204,7 @@ const submitDelete = async () => {
         <!-- ユーザーIDチェック -->
         <button
           v-if="comment.userId === user.id"
+          :disabled="actionsDisabled"
           class="text-muted hover:text-primary transition-colors flex items-center gap-1"
           @click="openEdit"
         >
@@ -205,22 +213,27 @@ const submitDelete = async () => {
         <button
           v-if="canDelete"
           class="text-muted hover:text-error transition-colors flex items-center gap-1"
-          :disabled="isDeleting"
+          :disabled="actionsDisabled"
           @click="submitDelete"
         >
           <u-icon name="i-lucide-trash-2" class="w-4 h-4" /> 削除
         </button>
-        <button class="text-muted hover:text-primary transition-colors flex items-center gap-1" @click="openReply">
+        <button
+          class="text-muted hover:text-primary transition-colors flex items-center gap-1"
+          :disabled="actionsDisabled"
+          @click="openReply"
+        >
           <u-icon name="i-lucide-undo-2" class="w-4 h-4" /> 返信
         </button>
       </div>
 
       <!-- 返信フォーム -->
       <div v-if="isReplyingOpen" class="mt-4 pl-4 border-l-2 border-primary">
-        <MarkdownToolbar v-model="replyBody" :textarea="replyTextareaRef" />
+        <MarkdownToolbar v-model="replyBody" :textarea="replyTextareaRef" :disabled="busy" />
         <u-textarea
           ref="replyTextareaRef"
           v-model="replyBody"
+          :disabled="busy"
           placeholder="Markdownで返信を入力..."
           :rows="3"
           class="w-full"
@@ -233,7 +246,9 @@ const submitDelete = async () => {
           <SafeMarkdown :value="replyBody" class="content prose prose-sm dark:prose-invert max-w-none" />
         </div>
         <div class="flex justify-end gap-2 mt-2">
-          <u-button size="sm" color="neutral" variant="ghost" @click="isReplyingOpen = false">キャンセル</u-button>
+          <u-button size="sm" color="neutral" variant="ghost" :disabled="busy" @click="isReplyingOpen = false"
+            >キャンセル</u-button
+          >
           <u-button size="sm" :loading="isReplying" @click="submitReply">返信を送信</u-button>
         </div>
       </div>
@@ -249,6 +264,7 @@ const submitDelete = async () => {
         :key="child.id"
         :comment="child"
         :path="path"
+        :stale="stale"
         :show-children="showChildren"
         :show-reply-target="showReplyTarget"
         @refresh="emit('refresh')"

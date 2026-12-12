@@ -1,14 +1,17 @@
+import { wikiPathSchema } from '~/shared/zod'
+import { parseZodValue } from './validation'
+
 const DEFAULT_BACKFILL_LIMIT = 100
 const MAX_BACKFILL_LIMIT = 500
 const DEFAULT_REBUILD_LIMIT = 50
 const MAX_REBUILD_LIMIT = 200
 
 export function parseBackfillCommentAstPayload(body: { limit?: unknown; path?: unknown } | undefined) {
-  const path = typeof body?.path === 'string' ? body.path.trim() : ''
+  const path = typeof body?.path === 'string' ? body.path.trim() : body?.path
 
   return {
     limit: clampLimit(body?.limit, DEFAULT_BACKFILL_LIMIT, MAX_BACKFILL_LIMIT),
-    ...(path ? { path } : {})
+    ...(path === undefined || path === '' ? {} : { path: parseZodValue(path, wikiPathSchema) })
   }
 }
 

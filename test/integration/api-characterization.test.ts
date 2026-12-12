@@ -1,5 +1,6 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { IncomingMessage, ServerResponse } from 'node:http'
+import { createHash } from 'node:crypto'
 import { Socket } from 'node:net'
 import { createEvent, useSession } from 'h3'
 import { join } from 'node:path'
@@ -15,6 +16,7 @@ import {
   sanitizeUnknownMdcDocument
 } from '../../utils/markdown-security'
 import { mixedMarkdown } from '../fixtures/markdown-combinations'
+import { imageMarkdown } from '../../shared/imageUrl'
 
 type JsonRequestOptions = Omit<RequestInit, 'body'> & {
   body?: unknown
@@ -47,6 +49,7 @@ const emailCapturePath = join(testDataDir, 'resend.jsonl')
 const resendMockPath = fileURLToPath(new URL('../fixtures/resend-mock.ts', import.meta.url))
 const googleMockPath = fileURLToPath(new URL('../fixtures/google-mock.ts', import.meta.url))
 const apiFaultMockPath = fileURLToPath(new URL('../fixtures/api-fault-mock.ts', import.meta.url))
+const storageFaultMockPath = fileURLToPath(new URL('../fixtures/storage-fault-mock.ts', import.meta.url))
 const apiFaultPath = join(testDataDir, 'api-faults.json')
 const password = 'test-password'
 const legacyBcryptHash = '$2y$04$abcdefghijklmnopqrstuuobFaEJANklW4I6zZpcLRbXjrME4Qa2m'
@@ -145,6 +148,22 @@ function injectApiFaults(faults: Array<{ pathname: string; query?: Record<string
   writeFileSync(apiFaultPath, JSON.stringify(faults))
 }
 
+async function interleaveAfterRead<T>(sqlFragment: string, request: () => Promise<T>, concurrent: () => Promise<void>) {
+  const pause = apiFaultPath + '.pause'
+  const pending = apiFaultPath + '.pending'
+  writeFileSync(pause, sqlFragment.toLowerCase())
+  const running = request()
+  try {
+    await expect.poll(() => existsSync(pending), { timeout: 4000 }).toBe(true)
+    await concurrent()
+  } finally {
+    rmSync(pause, { force: true })
+    rmSync(pending, { force: true })
+    await running
+  }
+  return running
+}
+
 function capturedEmails() {
   if (!existsSync(emailCapturePath)) return []
 
@@ -208,7 +227,7 @@ describe('API characterization', async () => {
       },
       nitro: {
         preset: 'node-server',
-        plugins: [resendMockPath, googleMockPath],
+        plugins: [resendMockPath, googleMockPath, storageFaultMockPath],
         // Nitro は handlers のパスを正規化しないため、Windows でも import できるように / 区切りにする。
         handlers: [{ route: '', middleware: true, handler: apiFaultMockPath.replaceAll('\\', '/') }]
       },
@@ -421,6 +440,51 @@ describe('API characterization', async () => {
       expect(String(result.rows[0]?.password)).toMatch(/^\$scrypt\$/)
     })
 
+    test('never overwrites a concurrent reset during legacy password migration', async () => {
+      const email = 'overlap@example.com'
+      const headers = { 'cf-connecting-ip': '203.0.113.143' }
+      const now = new Date().toISOString()
+      await database.execute({
+        sql: `INSERT INTO users (name, email, password, created_at, updated_at, confirmed)
+              VALUES ('Overlap', ?, ?, ?, ?, 1)`,
+        args: [email, legacyBcryptHash, now, now]
+      })
+      const signin = (password: string) =>
+        requestJson('/api/auth/signin', { method: 'POST', headers, body: { email, password } })
+      const concurrentLogin = await interleaveAfterRead(
+        'from "users" where',
+        () => signin(password),
+        async () => {
+          expect((await signin(password)).response.status).toBe(200)
+        }
+      )
+      expect(concurrentLogin.response.status).toBe(200)
+
+      await database.execute({ sql: 'UPDATE users SET password = ? WHERE email = ?', args: [legacyBcryptHash, email] })
+      await database.execute({
+        sql: `INSERT INTO tokens (user_id, token, type, expires_at)
+              SELECT id, 'concurrent-reset', 'reset', ? FROM users WHERE email = ?`,
+        args: [Date.now() + 60000, email]
+      })
+      const replacement = 'brand-new-password!'
+      const staleLogin = await interleaveAfterRead(
+        'from "users" where',
+        () => signin(password),
+        async () => {
+          const reset = await requestJson('/api/auth/reset', {
+            method: 'POST',
+            headers,
+            body: { token: 'concurrent-reset', password: replacement }
+          })
+          expect(reset.response.status).toBe(200)
+        }
+      )
+      expect(staleLogin.response.status).toBe(401)
+      expect(responseCookie(staleLogin.response, 'nuxt-session')).toBeUndefined()
+      expect((await signin(password)).response.status).toBe(401)
+      expect((await signin(replacement)).response.status).toBe(200)
+    })
+
     test('verification tokens are valid only once even for concurrent requests', async () => {
       await database.execute({
         sql: 'INSERT INTO tokens (user_id, token, type, expires_at) VALUES (?, ?, ?, ?)',
@@ -561,6 +625,41 @@ describe('API characterization', async () => {
       }
 
       expect(lastStatus).toBe(429)
+    })
+
+    test('keeps a fixed deadline across simultaneous attempts and starts a fresh window after expiry', async () => {
+      const ip = '203.0.113.146'
+      const key = createHash('sha256')
+        .update('auth:signin:' + ip)
+        .digest('hex')
+      const attempt = () =>
+        requestJson('/api/auth/signin', {
+          method: 'POST',
+          headers: { 'cf-connecting-ip': ip },
+          body: { email: 'nobody@example.com', password: 'wrong-password' }
+        })
+      const counter = async () =>
+        (
+          await database.execute({
+            sql: 'SELECT count, expires_at FROM rate_limits WHERE key = ?',
+            args: [key]
+          })
+        ).rows[0]
+      const setDeadline = (deadline: number) =>
+        database.execute({ sql: 'UPDATE rate_limits SET expires_at = ? WHERE key = ?', args: [deadline, key] })
+      expect((await attempt()).response.status).toBe(401)
+      const deadline = Date.now() + 10000
+      await setDeadline(deadline)
+      const attempts = await Promise.all(Array.from({ length: 10 }, attempt))
+      expect(attempts.filter(({ response }) => response.status === 401)).toHaveLength(9)
+      expect(attempts.filter(({ response }) => response.status === 429)).toHaveLength(1)
+      expect(await counter()).toEqual({ count: 10, expires_at: deadline })
+      await setDeadline(Date.now())
+      const next = await attempt()
+      expect(next.response.status).toBe(401)
+      expect(next.response.headers.get('x-ratelimit-remaining')).toBe('9')
+      expect((await counter())?.count).toBe(1)
+      expect(Number((await counter())?.expires_at)).toBeGreaterThan(deadline)
     })
 
     test('signout clears the client session cookie', async () => {
@@ -838,6 +937,19 @@ describe('API characterization', async () => {
   })
 
   describe.sequential('profile privacy and update contracts', () => {
+    test('forwards the session in the initial profile HTML and hides account controls for guests', async () => {
+      const signedIn = await fetch('/profile', { headers: withSession('editor') })
+      const html = (await signedIn.text()).split('<script type="application/json"')[0]!
+      expect(signedIn.status).toBe(200)
+      expect(html).toContain('ユーザー名')
+      expect(html).toContain('value="Editor"')
+      expect(html).not.toContain('Unauthorized')
+      const guest = await (await fetch('/profile')).text()
+      expect(guest).toContain('ログインが必要です')
+      expect(guest).not.toContain('アカウントを削除')
+      expect(guest).not.toContain(users.editor.email)
+    })
+
     test('requires authentication to read or update a profile', async () => {
       const read = await requestJson('/api/profile')
       const update = await requestJson('/api/profile', {
@@ -1116,6 +1228,37 @@ describe('API characterization', async () => {
       )
     })
 
+    test('resolves uploaded image Markdown on a nested page using the same URL as the image list', async () => {
+      const filename = '譜面 [a] (試) #1.png'
+      const uploaded = await uploadImage(filename, pngBytes, 'editor', '203.0.113.145')
+      expect(uploaded.response.status).toBe(200)
+      const markdown = imageMarkdown(
+        { filename: uploaded.payload.filename!, url: uploaded.payload.url! },
+        '/api/image/'
+      )
+      const path = 'characterization/nested/upload'
+      const saved = await requestJson('/api/page', {
+        method: 'PUT',
+        headers: withSession('editor'),
+        body: { path, body: markdown, baseRevision: 0 }
+      })
+      expect(saved.response.status).toBe(200)
+      const html = await (await fetch('/' + path)).text()
+      const src = html.match(/<img[^>]+src="([^"]*%231\.png)"/)?.[1]
+      expect(src).toMatch(/^\/api\/image\//)
+      expect(decodeURIComponent(src!)).toBe('/api/image/' + filename)
+      const list = await requestJson<{ images: { name: string; url: string }[] }>('/api/image')
+      expect(list.payload.images.find((item) => item.name === filename)?.url).toBe(src)
+      const served = await fetch(src!)
+      expect(served.headers.get('content-type')).toContain('image/png')
+      expect(new Uint8Array(await served.arrayBuffer())).toEqual(pngBytes)
+    })
+
+    test('resolves an encoded leading question mark as an image name instead of returning the list', async () => {
+      expect((await fetch('/api/image/%3Fmissing.png')).status).toBe(404)
+      expect((await fetch('/api/image?cursor=')).status).toBe(200)
+    })
+
     test('redirects supported legacy image URLs while preserving filenames and queries', async () => {
       for (const prefix of ['/score/start/', '/_media/score/start/']) {
         for (const filename of [
@@ -1210,7 +1353,7 @@ describe('API characterization', async () => {
       }>('/api/admin/backfill-comment-ast', {
         method: 'POST',
         headers: withSession('admin'),
-        body: { limit: 9999, path: ` ${path} ` }
+        body: { limit: 9999, path: ` /${path} ` }
       })
       const second = await requestJson<{ scanned: number; updated: number }>('/api/admin/backfill-comment-ast', {
         method: 'POST',
@@ -1226,6 +1369,71 @@ describe('API characterization', async () => {
       expect(first.payload).toEqual({ scanned: 1, updated: 1, failed: [], touchedPaths: [path] })
       expect(second.payload).toMatchObject({ scanned: 0, updated: 0 })
       expect(JSON.parse(String(stored.rows[0]?.body_ast))).toHaveProperty('body')
+    })
+
+    test('keeps concurrent backfills for different paths independent', async () => {
+      const now = new Date().toISOString()
+      const firstPath = 'characterization/first-backfill'
+      const otherPath = 'characterization/other-backfill'
+      for (const path of [firstPath, otherPath]) {
+        await database.execute({
+          sql: 'INSERT INTO comments (path, body, user_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
+          args: [path, 'Update this AST', users.editor.id, now, now]
+        })
+      }
+      const run = (path: string) =>
+        requestJson('/api/admin/backfill-comment-ast', {
+          method: 'POST',
+          headers: withSession('admin'),
+          body: { path }
+        })
+      const first = await interleaveAfterRead(
+        'json_valid(',
+        () => run(firstPath),
+        async () => {
+          const other = await run(otherPath)
+          expect(other.payload).toMatchObject({ updated: 1, touchedPaths: [otherPath] })
+        }
+      )
+      expect(first.payload).toMatchObject({ updated: 1, touchedPaths: [firstPath] })
+    })
+
+    test('skips comments edited or deleted while their ASTs are being backfilled', async () => {
+      const path = 'characterization/admin-backfill-race'
+      const now = new Date().toISOString()
+      const rows = await database.execute({
+        sql: `INSERT INTO comments (path, body, user_id, created_at, updated_at)
+              VALUES (?, 'Original', ?, ?, ?), (?, 'Deleted', ?, ?, ?) RETURNING id`,
+        args: [path, users.editor.id, now, now, path, users.editor.id, now, now]
+      })
+      const [editId, deleteId] = rows.rows.map((row) => Number(row.id))
+      const headers = withSession('editor', { 'cf-connecting-ip': '203.0.113.141' })
+      const task = await interleaveAfterRead(
+        'json_valid(',
+        () =>
+          requestJson('/api/admin/backfill-comment-ast', {
+            method: 'POST',
+            headers: withSession('admin'),
+            body: { path }
+          }),
+        async () => {
+          const edit = await requestJson('/api/comment', {
+            method: 'PUT',
+            headers,
+            body: { id: editId, body: 'NewText' }
+          })
+          expect(edit.response.status).toBe(200)
+          expect(
+            (await requestJson('/api/comment?id=' + deleteId, { method: 'DELETE', headers })).response.status
+          ).toBe(200)
+        }
+      )
+      expect(task.payload).toEqual({ scanned: 2, updated: 0, failed: [], touchedPaths: [] })
+      const stored = await database.execute({ sql: 'SELECT * FROM comments WHERE path = ? ORDER BY id', args: [path] })
+      expect(stored.rows[0]?.body).toBe('NewText')
+      expect(stored.rows[0]?.body_ast).toContain('NewText')
+      expect(stored.rows[1]?.deleted_at).toBeTruthy()
+      expect(stored.rows[1]?.body_ast).toBeNull()
     })
 
     test('backfills outdated comment ASTs and keeps current or newer ones', async () => {
@@ -1317,6 +1525,124 @@ describe('API characterization', async () => {
       expect(Number(secondRows.rows[0]?.count)).toBe(Number(firstRows.rows[0]?.count))
     })
 
+    test('rebuilds from the latest edits, deletions and restores committed after reading the path range', async () => {
+      const headers = withSession('editor')
+      const paths = ['edit', 'delete', 'restore'].map((name) => 'characterization/fts-race-' + name)
+      const save = (path: string, body: string, baseRevision = 0) =>
+        requestJson('/api/page', { method: 'PUT', headers, body: { path, body, baseRevision } })
+      const remove = (path: string) =>
+        requestJson('/api/page?path=' + encodeURIComponent(path) + '&baseRevision=1', { method: 'DELETE', headers })
+      for (const path of paths) expect((await save(path, 'OriginalRaceText')).response.status).toBe(200)
+      expect((await remove(paths[2]!)).response.status).toBe(200)
+      const task = await interleaveAfterRead(
+        'select distinct path from pages',
+        () =>
+          requestJson('/api/admin/rebuild-page-search-fts', {
+            method: 'POST',
+            headers: withSession('admin'),
+            body: { reset: true, limit: 200 }
+          }),
+        async () => {
+          expect((await save(paths[0]!, 'UpdatedRaceText', 1)).response.status).toBe(200)
+          expect((await remove(paths[1]!)).response.status).toBe(200)
+          const restored = await requestJson('/api/page/restore', {
+            method: 'POST',
+            headers,
+            body: { path: paths[2], baseRevision: 2, targetRevision: 1 }
+          })
+          expect(restored.response.status).toBe(200)
+        }
+      )
+      expect(task.payload).toMatchObject({ done: true })
+      const rows = await database.execute(
+        "SELECT path, revision, body FROM page_search_fts WHERE path LIKE 'characterization/fts-race-%' ORDER BY path"
+      )
+      expect(rows.rows).toEqual([
+        { path: paths[0], revision: 2, body: 'UpdatedRaceText' },
+        { path: paths[2], revision: 3, body: 'OriginalRaceText' }
+      ])
+    })
+
+    test('checks an overlapping rebuild against its own cursor', async () => {
+      const run = (cursor?: string) =>
+        requestJson('/api/admin/rebuild-page-search-fts', {
+          method: 'POST',
+          headers: withSession('admin'),
+          body: { limit: 1, cursor }
+        })
+      const first = await interleaveAfterRead(
+        'select distinct path from pages',
+        () => run(),
+        async () => {
+          const stale = await run('not-the-active-cursor')
+          expect(stale.payload).toMatchObject({ reset: false, scanned: 0, skipped: expect.any(String) })
+        }
+      )
+      expect(first.payload).toMatchObject({ reset: true })
+      expect(first.payload).not.toHaveProperty('skipped')
+    })
+
+    test('finds existing pages before, during and after a multi-batch index rebuild', async () => {
+      const path = 'zzz/partial-index'
+      const headers = withSession('admin')
+      const rebuild = (body: { limit: number; cursor?: string }) =>
+        requestJson<{ done: boolean; nextCursor: string }>('/api/admin/rebuild-page-search-fts', {
+          method: 'POST',
+          headers,
+          body
+        })
+      const artist = 'ＢＥＭＡＮＩ ＳＯＵＮＤ ＴＥＡＭ ＤＪ ＹＯＳＨＩＴＡＫＡ'
+      const search = async () => {
+        for (const q of [
+          'PartialIndexMarker',
+          'ＳＴＡＧＥ',
+          'ｓｔａｇｅ',
+          'Écœur',
+          'écœur',
+          'ＳＴＡＧＥ Marker',
+          artist.toLowerCase()
+        ]) {
+          const result = await requestJson<{ total: number; items: { path: string }[] }>(
+            '/api/search?q=' + encodeURIComponent(q)
+          )
+          expect(result.response.status).toBe(200)
+          expect(result.payload.total, q).toBe(1)
+          expect(result.payload.items[0]?.path, q).toBe(path)
+        }
+      }
+      for (const key of ['aaa/before', path]) {
+        const page = await requestJson('/api/page', {
+          method: 'PUT',
+          headers,
+          body: {
+            path: key,
+            body: key === path ? 'PartialIndexMarker Ｓｔａｇｅ Écœur ' + artist : 'Other',
+            baseRevision: 0
+          }
+        })
+        expect(page.response.status).toBe(200)
+      }
+      await database.execute('DELETE FROM page_search_fts')
+      await database.execute("UPDATE page_search_fts_state SET cursor = ''")
+      await search()
+      const first = await rebuild({ limit: 1 })
+      expect(first.payload.done).toBe(false)
+      await search()
+      const skipped = await rebuild({ limit: 200, cursor: 'zzz/before' })
+      expect(skipped.payload).toMatchObject({ done: false, scanned: 0, indexed: 0, skipped: expect.any(String) })
+      expect(
+        (await database.execute({ sql: 'SELECT path FROM page_search_fts WHERE path = ?', args: [path] })).rows
+      ).toEqual([])
+      await search()
+      const last = await rebuild({ limit: 200, cursor: first.payload.nextCursor })
+      expect(last.payload.done).toBe(true)
+      expect((await database.execute('SELECT cursor FROM page_search_fts_state')).rows).toEqual([{ cursor: null }])
+      expect(
+        (await database.execute({ sql: 'SELECT path FROM page_search_fts WHERE path = ?', args: [path] })).rows
+      ).toEqual([{ path }])
+      await search()
+    })
+
     test('rolls back a page revision when its search index update fails', async () => {
       const path = 'characterization/atomic-page-index'
       for (const suffix of ['a', 'b']) {
@@ -1367,6 +1693,14 @@ describe('API characterization', async () => {
 
     test('reports missing internal pages and images without flagging an existing image', async () => {
       const path = 'characterization/admin-broken-source'
+      const uploaded = await uploadImage(
+        '旧画像 #1.gif',
+        Uint8Array.from([71, 73, 70, 56, 57, 97, 0]),
+        'editor',
+        '203.0.113.147'
+      )
+      expect(uploaded.response.status).toBe(200)
+      const legacyGif = '/score/start/' + encodeURIComponent('旧画像 #1.gif')
       await requestJson<PageResponse>('/api/page', {
         method: 'PUT',
         headers: withSession('editor'),
@@ -1375,6 +1709,18 @@ describe('API characterization', async () => {
           body: [
             '# Broken source',
             '[missing page](/admin-missing-page)',
+            '[検索](/search?q=foo)',
+            '[検索とは別のWikiページ](/search/missing-wiki-page)',
+            '[アンダースコア](/_missing_song)',
+            '[相対画像](../score/start/integration.png)',
+            '![既存の相対画像](../api/image/integration.png)',
+            '[存在しない相対画像](../_media/score/start/missing-2.jpg)',
+            '[方針](/privacy-policy)',
+            '[旧画像](' + legacyGif + ')',
+            '[旧JPEG](/_media/score/start/missing.JPEG)',
+            '[旧WebP](/score/start/missing.webp)',
+            '[旧PNG](/score/start/integration.png)',
+            '[相対リンク](admin-broken-source#heading)',
             '![missing image](/api/image/admin-missing.png)',
             '![existing image](/api/image/integration.png)'
           ].join('\n'),
@@ -1391,6 +1737,19 @@ describe('API characterization', async () => {
       expect(report.response.status).toBe(200)
       expect(report.payload.totalChecked).toBeGreaterThan(0)
       expect(report.payload.warnings).toEqual([])
+      const broken = report.payload.brokenLinks.filter((link) => link.sourcePath === path)
+      expect(broken).toHaveLength(7)
+      expect(broken).toContainEqual(
+        expect.objectContaining({ targetUrl: '/search/missing-wiki-page', type: 'internal' })
+      )
+      expect(broken).toContainEqual(expect.objectContaining({ targetUrl: '/_missing_song', type: 'internal' }))
+      expect(broken).toContainEqual(
+        expect.objectContaining({ targetUrl: '../_media/score/start/missing-2.jpg', type: 'image' })
+      )
+      expect(broken).toContainEqual(
+        expect.objectContaining({ targetUrl: '/_media/score/start/missing.JPEG', type: 'image' })
+      )
+      expect(broken).toContainEqual(expect.objectContaining({ targetUrl: '/score/start/missing.webp', type: 'image' }))
       expect(report.payload.brokenLinks).toContainEqual(
         expect.objectContaining({ sourcePath: path, targetUrl: '/admin-missing-page', type: 'internal' })
       )
@@ -1404,6 +1763,70 @@ describe('API characterization', async () => {
   })
 
   describe.sequential('page lifecycle and cache contracts', () => {
+    test('keeps revision source identical across an AST refresh, history and editing', async () => {
+      const path = 'characterization/old-markdown'
+      const raw = '# Example\n<style>old-style-marker</style>\nvisible text'
+      await database.execute({
+        sql: `INSERT INTO pages (path, body, title, revision, created_by, updated_by, created_at, updated_at)
+              VALUES (?, ?, 'Example', 1, 101, 101, '2025-01-01', '2025-01-01')`,
+        args: [path, raw]
+      })
+      const first = await requestJson<PageResponse>('/api/page?fresh=1&path=' + path)
+      expect(first.payload.body).toBe(raw)
+      expect(first.payload.bodyAst).not.toContain('old-style-marker')
+      await expect
+        .poll(
+          async () =>
+            (
+              await database.execute({
+                sql: 'SELECT body_ast FROM pages WHERE path = ?',
+                args: [path]
+              })
+            ).rows[0]?.body_ast
+        )
+        .toBe(first.payload.bodyAst)
+      const second = await requestJson<PageResponse>('/api/page?revision=1&path=' + path)
+      expect(second.payload.body).toBe(raw)
+      expect(second.payload.bodyAst).toBe(first.payload.bodyAst)
+      const history = await requestJson<PageResponse[]>('/api/page/history?path=' + path)
+      expect(history.payload[0]?.body).toBe(raw)
+      const edit = await (await fetch('/edit/' + path, { headers: withSession('editor') })).text()
+      expect(edit.match(/<textarea[^>]*>([\s\S]*?)<\/textarea>/)?.[1]).toContain(
+        '&lt;style&gt;old-style-marker&lt;/style&gt;'
+      )
+    })
+
+    test('uses the same path for saving, reading, editing and indexing URL-sensitive names', async () => {
+      const headers = withSession('editor')
+      const locs = []
+      for (const name of ['A#B', 'C?D', '曲名 %23', 'slash']) {
+        const path = 'editor/' + name
+        const loc = '/editor/' + encodeURIComponent(name)
+        locs.push(loc)
+        const saved = await requestJson<PageResponse>('/api/page', {
+          method: 'PUT',
+          headers,
+          body: { path: '/' + path, body: '# SpecialPathMarker', baseRevision: 0 }
+        })
+        expect(saved.payload.path).toBe(path)
+        const page = await requestJson<PageResponse>('/api/page?path=' + encodeURIComponent(path))
+        expect(page.payload.body).toBe('# SpecialPathMarker')
+        const view = (await (await fetch(loc, { headers })).text()).split('<script type="application/json"')[0]!
+        expect(view.match(/href="\/edit\/editor\/[^"]*"/)?.[0], name).toBe('href="/edit' + loc + '"')
+        expect(view, name).toContain('href="https://popn.wiki' + loc + '"')
+        expect(view, name).toContain('SpecialPathMarker')
+        const edit = (await (await fetch('/edit' + loc, { headers })).text()).split(
+          '<script type="application/json"'
+        )[0]!
+        expect(edit, name).toContain('href="' + loc + '"')
+        expect(edit, name).toContain('# SpecialPathMarker')
+      }
+      const sitemap = await requestJson<{ loc: string }[]>('/api/sitemap')
+      expect(sitemap.payload.map((entry) => entry.loc)).toEqual(expect.arrayContaining(locs))
+      const xml = await (await fetch('/sitemap.xml')).text()
+      for (const loc of locs) expect(xml).toContain(`<loc>https://popn.wiki${loc}</loc>`)
+    })
+
     const path = 'characterization/page'
     const originalBody = '# Characterization title\n<script>alert(1)</script>\nbody keyword'
     const sanitizedBody = '# Characterization title\n\nbody keyword'
@@ -2010,6 +2433,8 @@ describe('API characterization', async () => {
         const last = await requestJson<TreeResponse>(`/api/comment?path=${deepPath}&threadId=${base + 200}`)
         expect(last.payload.truncated).toBe(false)
         expect(last.payload.comments.at(-1)?.id).toBe(base + 201)
+        const linked = await requestJson(`/api/comment/position?path=${deepPath}&id=${base + 201}`)
+        expect(linked.payload).toEqual({ offset: 0 })
         expect(
           new Set(
             [...initial.payload.comments, ...next.payload.comments, ...last.payload.comments].map(
@@ -2144,6 +2569,74 @@ describe('API characterization', async () => {
         pageTitle: 'Characterization title',
         snippet: 'updated root comment'
       })
+    })
+
+    test('comment search accepts long Japanese terms and treats wildcard characters literally', async () => {
+      const path = 'characterization/japanese-comment-search'
+      const headers = withSession('editor', { 'cf-connecting-ip': '203.0.113.144' })
+      const term = 'ポップンミュージック上級攻略ウィキ'
+      const alphabet = 'ＡＢＣＤＥＦＧＨＩＪＫＬＭＮＯＰＱＲＳＴＵＶＷＸＹＺΑΒ'
+      const page = await requestJson('/api/page', {
+        method: 'PUT',
+        headers,
+        body: { path, body: '# Song', baseRevision: 0 }
+      })
+      expect(page.response.status).toBe(200)
+      const posted = await requestJson<CommentResponse>('/api/comment', {
+        method: 'POST',
+        headers,
+        body: { path, body: term + ' 100%_Combo Ｓｔａｇｅ Écœur ' + '曲'.repeat(100) + ' ' + alphabet }
+      })
+      expect(posted.response.status).toBe(200)
+      for (const query of [
+        term.slice(0, 16),
+        term,
+        '100%_combo',
+        term + ' combo',
+        '曲'.repeat(100),
+        'ＳＴＡＧＥ',
+        'ｓｔａｇｅ',
+        'Écœur',
+        'écœur',
+        alphabet.toLowerCase()
+      ]) {
+        const result = await requestJson<{ items: CommentResponse[] }>(
+          '/api/comment/search?q=' + encodeURIComponent(query)
+        )
+        expect(result.response.status).toBe(200)
+        expect(result.payload.items.map((row) => row.id)).toEqual([posted.payload.id])
+      }
+      const absent = await requestJson<{ total: number }>('/api/comment/search?q=' + encodeURIComponent('100%_ombo'))
+      expect(absent.payload.total).toBe(0)
+    })
+
+    test('locates an old root and its replies with the same tie-breaker as comment pagination', async () => {
+      const key = 'characterization/linked-comments'
+      const now = '2026-06-01T00:00:00.000Z'
+      const roots = await database.execute({
+        sql: `WITH RECURSIVE nums(n) AS (VALUES(1) UNION ALL SELECT n + 1 FROM nums WHERE n < 21)
+              INSERT INTO comments (path, body, user_id, created_at, updated_at)
+              SELECT ?, 'Root ' || n, ?, ?, ? FROM nums RETURNING id`,
+        args: [key, users.editor.id, now, now]
+      })
+      const root = Number(roots.rows[0]?.id)
+      const reply = await database.execute({
+        sql: `INSERT INTO comments (path, body, user_id, created_at, updated_at, reply_to)
+              VALUES (?, 'New reply', ?, ?, ?, ?) RETURNING id`,
+        args: [key, users.other.id, now, now, root]
+      })
+      const child = Number(reply.rows[0]?.id)
+      const position = (id: number, path = key) =>
+        requestJson<{ offset: number }>('/api/comment/position?' + new URLSearchParams({ path, id: String(id) }))
+      expect((await position(root)).payload.offset).toBe(20)
+      expect((await position(child)).payload.offset).toBe(20)
+      expect((await position(child, 'another-page')).response.status).toBe(404)
+      const second = await requestJson<{ comments: CommentResponse[] }>('/api/comment?path=' + key + '&page=2')
+      expect(second.payload.comments.map((row) => row.id)).toEqual([root, child])
+      await database.execute({ sql: 'UPDATE comments SET deleted_at = ? WHERE id = ?', args: [now, child] })
+      expect((await position(child)).response.status).toBe(404)
+      await database.execute({ sql: 'UPDATE comments SET reply_to = id WHERE id = ?', args: [root] })
+      expect((await position(root)).response.status).toBe(404)
     })
 
     test('an admin can soft-delete another user reply', async () => {
@@ -2592,6 +3085,47 @@ describe('API characterization', async () => {
       expect(afterMutation.response.headers.get('cloudflare-cdn-cache-control')).toBe('public, max-age=600')
     })
 
+    test('returns committed mutations once and retries a failed recent-list invalidation', async () => {
+      const key = 'characterization/kv-outage'
+      const headers = withSession('editor', { 'cf-connecting-ip': '203.0.113.142' })
+      const recent = async () => (await requestJson<{ total: number }>('/api/comment/recent?limit=9')).payload.total
+      const before = await recent()
+      const flag = apiFaultPath + '.kv'
+      writeFileSync(flag, '')
+      try {
+        const page = await requestJson<PageResponse>('/api/page', {
+          method: 'PUT',
+          headers,
+          body: { path: key, baseRevision: 0, body: '# Committed' }
+        })
+        const post = await requestJson<CommentResponse>('/api/comment', {
+          method: 'POST',
+          headers,
+          body: { path: key, body: 'Committed once' }
+        })
+        expect(page.response.status).toBe(200)
+        expect(page.payload.revision).toBe(1)
+        expect(post.response.status).toBe(200)
+        expect(post.payload.id).toBeGreaterThan(0)
+        expect(readFileSync(flag, 'utf8')).toBe('failed\nworkers\nworkers\n')
+        expect(post.payload.profiles).toEqual({ id: users.editor.id, name: users.editor.name, avatar: '' })
+        const updated = await requestJson<CommentResponse>('/api/comment', {
+          method: 'PUT',
+          headers,
+          body: { id: post.payload.id, body: 'Edited once' }
+        })
+        expect(updated.response.status).toBe(200)
+        expect(updated.payload.profiles).toEqual(post.payload.profiles)
+        expect(readFileSync(flag, 'utf8')).toBe('failed\nworkers\nworkers\nworkers\n')
+        expect((await database.execute({ sql: 'SELECT id FROM comments WHERE path = ?', args: [key] })).rows).toEqual([
+          { id: post.payload.id }
+        ])
+      } finally {
+        rmSync(flag, { force: true })
+      }
+      await expect.poll(recent, { timeout: 4000 }).toBe(before + 1)
+    })
+
     test('a comment mutation invalidates a populated recent-comment cache', async () => {
       const listUrl = '/api/comment/recent?limit=7&page=1'
       const primed = await requestJson<{ data: Array<{ path: string }>; total: number }>(listUrl)
@@ -2733,6 +3267,37 @@ describe('API characterization', async () => {
       expect(mainHtml).toContain('html cache body')
       expect(response.headers.get('cloudflare-cdn-cache-control')).toBe('public, max-age=86400')
       expect(response.headers.get('cache-tag')?.split(',')).toContain(getHtmlPageCacheTag(path))
+    })
+
+    test('distinguishes a transient page or search outage from missing content and empty results', async () => {
+      const headers = withSession('editor')
+      const url = '/' + path
+      const searchUrl = '/search?q=UnavailableMarker'
+      injectApiFaults([
+        { pathname: '/api/page', query: { path }, status: 503 },
+        { pathname: '/api/search', status: 503 },
+        { pathname: '/api/comment/search', status: 503 }
+      ])
+      try {
+        for (const route of [url, '/edit' + url, searchUrl, searchUrl + '&type=comments']) {
+          const response = await fetch(route, { headers })
+          const html = (await response.text()).split('<script type="application/json"')[0]!
+          expect(response.status, route).toBe(503)
+          expect(html.includes('再試行'), route).toBe(true)
+          expect(html.includes('このページはまだ存在しません。')).toBe(false)
+          expect(html.includes('Markdownを入力してください')).toBe(false)
+          expect(html.includes('検索結果 0件')).toBe(false)
+          expect(html.includes('は見つかりませんでした。')).toBe(false)
+        }
+      } finally {
+        injectApiFaults([])
+      }
+      const recovered = await fetch('/edit' + url, { headers })
+      expect(recovered.status).toBe(200)
+      expect(await recovered.text()).toContain('Markdownを入力してください')
+      const missing = await fetch('/edit/' + missingPath, { headers })
+      expect(await missing.text()).toContain('新規作成')
+      expect(await (await fetch(searchUrl)).text()).toContain('該当するページは見つかりませんでした。')
     })
 
     test('HTML rendered while the page, sidebar, or comment API is failing is not cached', async () => {

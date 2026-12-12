@@ -88,8 +88,8 @@ async function readLatestPage(event: H3Event, query: PageQuery) {
 
 async function ensureBodyAst(event: H3Event, data: typeof pagesTable.$inferSelect) {
   if (data.body && isMarkdownAstOutdated(data.bodyAst)) {
-    const { sanitizedMarkdown, ast } = await parseSafeMarkdown(data.body)
-    data.body = sanitizedMarkdown
+    // 履歴と編集用の原文は同じ版で変えず、表示用の AST だけを再生成する。
+    const { ast } = await parseSafeMarkdown(data.body)
     data.bodyAst = JSON.stringify(ast)
 
     const updateTask = db

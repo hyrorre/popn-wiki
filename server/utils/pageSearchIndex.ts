@@ -1,14 +1,8 @@
 import { db } from '@nuxthub/db'
-import { sql } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
+import { pageSearchStateTable } from '../db/schema'
 import { parseRebuildPageSearchPayload } from './adminTaskPayload'
-
-export type PageSearchIndexEntry = {
-  path: string
-  title: string
-  body: string
-  revision: number
-  updatedAt: string
-}
+import { pageSearchFtsTable } from './pageRevision'
 
 export type RebuildPageSearchIndexOptions = {
   reset?: boolean
@@ -28,27 +22,67 @@ export type RebuildPageSearchIndexResult = {
 export async function rebuildPageSearchIndex(
   options: RebuildPageSearchIndexOptions = {}
 ): Promise<RebuildPageSearchIndexResult> {
-  const { limit, cursor, reset } = parseRebuildPageSearchPayload(options)
+  const { limit, cursor: requestedCursor, reset } = parseRebuildPageSearchPayload(options)
+  const cursor = reset ? undefined : requestedCursor
 
   try {
-    if (reset) {
-      await recreatePageSearchIndex()
+    if (!cursor) {
+      await db
+        .insert(pageSearchStateTable)
+        .values({ id: 1, cursor: '' })
+        .onConflictDoUpdate({ target: pageSearchStateTable.id, set: { cursor: '' } })
+      if (reset) await ensurePageSearchIndex()
     }
 
-    const entries = await readLatestPageSearchIndexEntries({ limit: limit + 1, cursor })
-    const batch = entries.slice(0, limit)
+    // 先読みするのは処理範囲だけ。削除済みのパスも古い索引の除去対象に含める。
+    const paths = await db.all<{ path: string }>(sql`
+      SELECT DISTINCT path FROM pages
+      ${cursor ? sql`WHERE path > ${cursor}` : sql``}
+      ORDER BY path LIMIT ${limit + 1}
+    `)
+    const done = paths.length <= limit
+    const nextCursor = done ? undefined : paths[limit - 1]?.path
+    // 別タブから以前の cursor が送られても、処理範囲や進捗を書き換えない。
+    const range = sql`EXISTS (
+        SELECT 1 FROM page_search_fts_state WHERE id = 1 AND cursor = ${cursor ?? ''}
+      )
+      ${cursor ? sql`AND path > ${cursor}` : sql``}
+      ${nextCursor ? sql`AND path <= ${nextCursor}` : sql``}`
+    const latestEntries = sql`
+      SELECT path, title, body, revision, updated_at
+      FROM pages
+      WHERE ${range} AND body != ''
+        AND NOT EXISTS (
+          SELECT 1 FROM pages AS newer
+          WHERE newer.path = pages.path AND newer.revision > pages.revision
+        )
+    `
 
-    for (const entry of batch) {
-      await db.run(sql`DELETE FROM page_search_fts WHERE path = ${entry.path}`)
-      await insertPageSearchIndexEntry(entry)
+    // 通常の保存と同様に削除と登録を同じトランザクションで行い、その中で最新版を選ぶ。
+    const [, indexed, progress] = await db.batch([
+      db.delete(pageSearchFtsTable).where(range),
+      db.insert(pageSearchFtsTable).select(latestEntries).returning({ path: pageSearchFtsTable.path }),
+      // 中断・再開や別タブからの古い要求があっても、先頭から連続した分だけを公開する。
+      db
+        .update(pageSearchStateTable)
+        .set({ cursor: nextCursor ?? null })
+        .where(and(eq(pageSearchStateTable.id, 1), eq(pageSearchStateTable.cursor, cursor ?? '')))
+        .returning({ id: pageSearchStateTable.id })
+    ])
+
+    if (!progress.length) {
+      return {
+        scanned: 0,
+        indexed: 0,
+        done: false,
+        reset,
+        skipped: '再構築の進捗が一致しません。最初から実行してください。'
+      }
     }
-
-    const done = entries.length <= limit
-    const nextCursor = done ? undefined : batch.at(-1)?.path
 
     return {
-      scanned: batch.length,
-      indexed: batch.length,
+      scanned: Math.min(paths.length, limit),
+      indexed: indexed.length,
       done,
       reset,
       ...(nextCursor ? { nextCursor } : {})
@@ -66,50 +100,9 @@ export async function rebuildPageSearchIndex(
   }
 }
 
-async function insertPageSearchIndexEntry(entry: PageSearchIndexEntry) {
+async function ensurePageSearchIndex() {
   await db.run(sql`
-    INSERT INTO page_search_fts (path, title, body, revision, updated_at)
-    VALUES (${entry.path}, ${entry.title}, ${entry.body}, ${entry.revision}, ${entry.updatedAt})
-  `)
-}
-
-async function readLatestPageSearchIndexEntries({ limit, cursor }: { limit: number; cursor?: string }) {
-  if (cursor) {
-    return db.all<PageSearchIndexEntry>(sql`
-      SELECT pages.path, pages.title, pages.body, pages.revision, pages.updated_at AS updatedAt
-      FROM pages
-      WHERE pages.body != ''
-        AND pages.path > ${cursor}
-        AND NOT EXISTS (
-          SELECT 1
-          FROM pages AS newer_revision
-          WHERE newer_revision.path = pages.path
-            AND newer_revision.revision > pages.revision
-        )
-      ORDER BY pages.path
-      LIMIT ${limit}
-    `)
-  }
-
-  return db.all<PageSearchIndexEntry>(sql`
-    SELECT pages.path, pages.title, pages.body, pages.revision, pages.updated_at AS updatedAt
-    FROM pages
-    WHERE pages.body != ''
-      AND NOT EXISTS (
-        SELECT 1
-        FROM pages AS newer_revision
-        WHERE newer_revision.path = pages.path
-          AND newer_revision.revision > pages.revision
-      )
-    ORDER BY pages.path
-    LIMIT ${limit}
-  `)
-}
-
-async function recreatePageSearchIndex() {
-  await db.run(sql`DROP TABLE IF EXISTS page_search_fts`)
-  await db.run(sql`
-    CREATE VIRTUAL TABLE page_search_fts USING fts5(
+    CREATE VIRTUAL TABLE IF NOT EXISTS page_search_fts USING fts5(
       path,
       title,
       body,

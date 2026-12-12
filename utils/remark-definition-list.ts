@@ -1,4 +1,5 @@
-import type { Root, Paragraph, PhrasingContent, Text, Code, Parent, RootContent } from 'mdast'
+import type { Root, Paragraph, PhrasingContent, Text, Parent, RootContent } from 'mdast'
+import type { VFile } from 'vfile'
 import { unified } from 'unified'
 import remarkParse from 'remark-parse'
 
@@ -11,7 +12,8 @@ interface DefinitionListItem {
 }
 
 export default function remarkDefinitionList() {
-  return (tree: Root) => {
+  return (tree: Root, file: VFile) => {
+    const source = file.toString()
     const newChildren: Parent['children'] = []
     let currentDl: Parent | null = null
 
@@ -46,13 +48,11 @@ export default function remarkDefinitionList() {
           }
         }
       } else if (node.type === 'code') {
-        const codeValue = (node as Code).value
-        startMatch = codeValue.match(/^[ \t]*([:;])[ \t]+/)
-        if (startMatch) {
-          if (startMatch[1] === ';') {
-            if (currentDl) isDlContinuation = true
-            else isDlStart = true
-          } else if (startMatch[1] === ':') {
+        // インデントされた旧記法だけを変換する。フェンス付きコードは言語指定がなくても保持する。
+        const offset = node.position?.start.offset
+        if (offset !== undefined && /^[ \t]/.test(source[offset] ?? '')) {
+          startMatch = node.value.match(/^[ \t]*([:;])[ \t]+/)
+          if (startMatch) {
             if (currentDl) isDlContinuation = true
             else isDlStart = true
           }
@@ -63,7 +63,7 @@ export default function remarkDefinitionList() {
         const items: DefinitionListItem[] = []
 
         if (node.type === 'code') {
-          const codeValue = (node as Code).value
+          const codeValue = node.value
           const regex = /(?:^|\n)[ \t]*([:;])[ \t]+/g
           let match
           let lastIndex = 0

@@ -81,7 +81,7 @@ async function readCommentList(query: CommentListQuery) {
     .select({ id: commentsTable.id })
     .from(commentsTable)
     .where(rootCondition)
-    .orderBy(desc(commentsTable.createdAt))
+    .orderBy(desc(commentsTable.createdAt), desc(commentsTable.id))
     .limit(query.limit)
     .offset(offset)
 

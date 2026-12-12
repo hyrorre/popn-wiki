@@ -71,6 +71,7 @@ const router = useRouter()
 const name = ref('')
 const result = ref<{ id: string; success: boolean } | null>(null)
 const copied = ref(false)
+let generation = 0
 
 watch(name, () => {
   result.value = null
@@ -117,7 +118,10 @@ function checkSuccess(id: string): boolean {
 
 async function generate() {
   if (!name.value.trim()) return
+  const requestedName = name.value
+  const request = ++generation
   const { default: seedrandom } = await import('seedrandom')
+  if (generation !== request || name.value !== requestedName) return
   const now = new Date()
   const date = String(now.getFullYear()) + String(now.getMonth()) + String(now.getDate())
   const rng = seedrandom(name.value + date)
@@ -138,13 +142,19 @@ const copyText = computed(() => {
 
 async function copyResult() {
   if (!copyText.value) return
+  const current = result.value
   await navigator.clipboard.writeText(copyText.value)
+  if (current !== result.value) return
   copied.value = true
   setTimeout(() => (copied.value = false), 2000)
 }
 
 function reset() {
-  router.replace(route.path)
+  generation++
+  name.value = user.value?.name ?? ''
+  result.value = null
+  copied.value = false
+  if (queryName.value !== null) router.replace(route.path)
 }
 </script>
 

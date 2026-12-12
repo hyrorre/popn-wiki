@@ -3,6 +3,7 @@ import type { ComponentPublicInstance } from 'vue'
 
 const props = defineProps<{
   modelValue: string
+  disabled?: boolean
   textarea?: ComponentPublicInstance | HTMLTextAreaElement | null
 }>()
 
@@ -106,6 +107,7 @@ const items = [
           size="xs"
           class="h-8 w-8 flex items-center justify-center"
           :icon="item.icon"
+          :disabled="disabled"
           @click="item.action"
         >
           <span v-if="item.label && !item.icon" :class="item.style">{{ item.label }}</span>
